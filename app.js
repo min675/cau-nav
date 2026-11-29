@@ -398,11 +398,45 @@
     });
     return style;
   }
+  // 배경 지도 연결(maplibre-gl-leaflet)을 "돌아가는 지도"에 맞게 고침
+  // 원래는 화면 왼쪽 위 모서리 기준으로 위치를 잡아서 지도를 돌리면 배경과 건물·경로가 어긋남 →
+  // 지도 가운데를 기준으로, 돌려도 모서리가 비지 않게 화면 대각선 크기의 정사각형으로 그림
+  if (L.MaplibreGL) L.MaplibreGL.include({
+    getSize() {
+      const s = this._map.getSize(), d = Math.ceil(Math.hypot(s.x, s.y) * (1 + this.options.padding * 2));
+      return L.point(d, d);
+    },
+    _topLeft() { return this._roundPoint(this._map.latLngToLayerPoint(this._map.getCenter()).subtract(this.getSize().divideBy(2))); },
+    _initContainer() {
+      const c = this._container = L.DomUtil.create('div', 'leaflet-gl-layer'), s = this.getSize();
+      c.style.width = s.x + 'px'; c.style.height = s.y + 'px';
+      L.DomUtil.setPosition(c, this._tl = this._topLeft());
+    },
+    _update() {
+      if (!this._map || !this._glMap || this._animating) return; // 확대 애니메이션 중에는 _animateZoom이 맡음
+      const s = this.getSize(), c = this._container, gl = this._glMap;
+      L.DomUtil.setPosition(c, this._tl = this._topLeft());
+      L.DomUtil.setTransform(gl._actualCanvas, null, 1);
+      this._transformGL(gl);
+      if (gl.transform.width !== s.x || gl.transform.height !== s.y) { c.style.width = s.x + 'px'; c.style.height = s.y + 'px'; gl.resize(); } else gl._update ? gl._update() : gl.update();
+    },
+    _pinchZoom() { this._update(); }, // 두 손가락 확대·회전 중에도 매번 위치를 맞춤
+    _animateZoom(e) { // 버튼·휠 확대 애니메이션: 그림의 왼쪽 위 모서리가 새 확대에서 갈 자리로 늘려 옮김 (L.ImageOverlay와 같은 방식)
+      this._animating = true;
+      const tl = this._tl || this._topLeft(), nw = this._map.layerPointToLatLng(tl);
+      L.DomUtil.setTransform(this._glMap._actualCanvas, this._map._latLngToNewLayerPoint(nw, e.zoom, e.center).subtract(tl), this._map.getZoomScale(e.zoom));
+    },
+    _zoomEnd() { this._animating = false; this._zooming = false; this._update(); },
+    _transitionEnd() { L.Util.requestAnimFrame(() => this._zoomEnd()); },
+    _resize() { this._update(); },
+  });
   if (window.maplibregl && L.maplibreGL) {
     fetch('https://tiles.openfreemap.org/styles/liberty')
       .then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
       .then((style) => L.maplibreGL({
         style: softStyle(style),
+        padding: 0.05, // 대각선 크기 정사각형 + 약간의 여유 (위 getSize). 너무 크면 휴대폰이 무거움
+        pixelRatio: Math.min(window.devicePixelRatio || 1, 2), // 고해상도 휴대폰에서도 2배까지만
         attribution: '<a href="https://openfreemap.org" target="_blank">OpenFreeMap</a> &copy; <a href="https://www.openmaptiles.org/" target="_blank">OpenMapTiles</a> &copy; OpenStreetMap contributors',
       }).addTo(map))
       .catch(osmFallback);
