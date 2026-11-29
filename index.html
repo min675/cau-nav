@@ -90,9 +90,28 @@
   .tabs button.on { background: var(--text); color: var(--panel); border-color: var(--text); }
   .tabs button.used::after { content: ""; position: absolute; top: 2px; right: 2px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
   .tabs .sep { width: 1px; background: var(--line); margin: 2px 4px; flex-shrink: 0; }
+  .tabs[hidden], #floorPicker[hidden], #floorBack[hidden], #doorCard[hidden] { display: none; }
+  /* 출입구 안내 (평면도 왼쪽 아래, 범례 바로 위) */
+  #doorCard { position: absolute; left: 10px; bottom: 64px; z-index: 20; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: calc(100% - 90px); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 1px 6px rgba(0,0,0,.15); padding: 6px 8px; font-size: 13px; }
+  #doorCard b { font-size: 12.5px; margin-right: 2px; }
+  #doorCard span { color: var(--muted); }
+  #doorCard button { border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 999px; padding: 4px 10px; min-height: 30px; font-size: 13px; font-weight: 600; cursor: pointer; }
+  #doorCard button.on { background: var(--text); color: var(--panel); border-color: var(--text); }
+  #floorPicker .door { font-style: normal; font-size: 10px; margin-left: 2px; }
+  .tabs { align-items: center; }
+  .tabs .arrow { color: var(--muted); font-size: 15px; flex-shrink: 0; }
+  /* 평면도: 왼쪽 위 "← 지도", 오른쪽 세로 층 버튼 */
+  #floorBack { position: absolute; left: 10px; top: 10px; z-index: 20; font-size: 13.5px; font-weight: 600; padding: 7px 12px; border-radius: 999px; box-shadow: 0 1px 4px rgba(0,0,0,.15); }
+  #floorPicker { position: absolute; right: 10px; top: 54px; z-index: 20; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 1px 6px rgba(0,0,0,.15); overflow-y: auto; max-height: calc(100% - 70px); }
+  #floorPicker .fp-b { font-size: 11px; color: var(--muted); text-align: center; padding: 5px 4px 3px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  #floorPicker button { position: relative; min-width: 50px; min-height: 38px; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--text); font-size: 14px; font-weight: 600; cursor: pointer; }
+  #floorPicker button:last-child { border-bottom: 0; }
+  #floorPicker button.on { background: var(--text); color: var(--panel); }
+  #floorPicker button.used::after { content: ""; position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+  .floorhead { padding-left: 92px !important; } /* "← 지도" 버튼 자리 */
   .view { flex: 1; position: relative; min-height: 0; }
   #map, #floor { position: absolute; inset: 0; }
-  #floor { display: none; flex-direction: column; background: var(--bg); overflow: auto; padding-bottom: 44px; }
+  #floor { display: none; flex-direction: column; background: var(--bg); overflow: auto; padding-bottom: 96px; padding-right: 62px; } /* 오른쪽 층 버튼, 왼쪽 아래 출입구 안내·범례에 평면도가 가리지 않게 */
   #floor svg { flex: 1; width: 100%; min-height: 0; min-width: 560px; }
   .floorhead { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 12px 0; font-size: 14px; }
   .floorhead .tag { font-size: 12px; color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; }
@@ -171,7 +190,9 @@
     /* 지도 아래쪽 버튼·출처·범례·평면도가 패널에 가리지 않게 패널 높이만큼 올림 */
     .leaflet-bottom { bottom: var(--sheet); }
     .legend { bottom: calc(var(--sheet) + 26px); }
-    #floor { padding-bottom: calc(var(--sheet) + 50px); }
+    #floorPicker { max-height: calc(100% - var(--sheet) - 64px); }
+    #doorCard { bottom: calc(var(--sheet) + 60px); }
+    #floor { padding-bottom: calc(var(--sheet) + 96px); }
     h1 { font-size: 18px; }
     .sub { margin-bottom: 10px; }
     .demo { font-size: 12px; padding: 6px 9px; margin-bottom: 8px; }
@@ -280,10 +301,16 @@
   </aside>
 
   <main>
-    <div class="tabs" id="tabs"></div>
+    <!-- 맨 윗줄: 경로가 지나가는 층 (경로를 찾았을 때만 보임) -->
+    <div class="tabs" id="tabs" hidden></div>
     <div class="view">
       <div id="map"></div>
       <div id="floor"></div>
+      <!-- 평면도를 볼 때만: 지도로 돌아가기 + 그 건물 층 버튼 -->
+      <button type="button" class="btn" id="floorBack" hidden data-i18n="toMap">← 지도</button>
+      <div id="floorPicker" hidden></div>
+      <!-- 평면도를 볼 때만: 그 건물 출입구가 있는 층 (왼쪽 아래 구석) -->
+      <div id="doorCard" hidden></div>
       <div id="toast" role="status" aria-live="polite"></div>
       <div class="legend">
         <span><i style="border-color:var(--route)"></i><span data-i18n="legendRoute">추천 경로</span></span>
@@ -311,9 +338,9 @@
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <script src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.0.22/leaflet-maplibre-gl.js"></script>
 <!-- ?v= 버전: 파일을 고치면 숫자를 바꿔서, 휴대폰 브라우저가 예전 파일을 쓰지 않게 함 -->
-<script src="data.js?v=20261130a"></script>
-<script src="i18n.js?v=20261130a"></script>
-<script src="app.js?v=20261130a"></script>
+<script src="data.js?v=20261130e"></script>
+<script src="i18n.js?v=20261130e"></script>
+<script src="app.js?v=20261130e"></script>
 <script>
   (function () {
     const s = document.getElementById('splash');
