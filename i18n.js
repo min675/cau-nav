@@ -113,6 +113,10 @@
     fpOriginal: ['원본 사진 보기', 'View original photo'],
     fpFit: ['🔍 화면에 맞추기', '🔍 Fit to screen'],
     fpZoom: ['🔍 크게 보기', '🔍 Enlarge'],
+    toMap: ['← 지도', '← Map'],
+    doorTitle: ['🚪 이 건물 출입구', '🚪 Entrances'],
+    doorShort: ['출입구 있음', 'has an entrance'],
+    doorNone: ['정보 없음', 'unknown'],
     // ---- 지도 ----
     campus: ['중앙대학교 서울캠퍼스', 'Chung-Ang University Seoul Campus'],
     northUp: ['북쪽을 위로', 'North up'],

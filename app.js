@@ -47,8 +47,6 @@
     const [b, L] = lv.split(':');
     return t('levelLabel', b, L);
   };
-  const allLevels = ['out'];
-  buildings.forEach((b) => b.levels.forEach((L) => allLevels.push(`${b.id}:${L}`)));
 
   // ---------------- 길 연결표 ----------------
   const adj = {};
@@ -273,20 +271,58 @@
   $('editBtn').onclick = () => showView('plan');
   $('routeText').onclick = () => showView('plan');
 
-  // ---------------- 화면: 층 탭 ----------------
-  let shownLevel = 'out', current = null, activeStep = -1;
-  function renderTabs() {
-    const used = new Set(current ? current.route.path.map((id) => nodes[id].level) : []);
-    let html = '', lastB = null;
-    allLevels.forEach((lv) => {
-      const b = lv === 'out' ? 'out' : lv.split(':')[0];
-      if (lastB && b !== lastB) html += '<span class="sep"></span>';
-      lastB = b;
-      html += `<button data-lv="${lv}" class="${lv === shownLevel ? 'on' : ''} ${used.has(lv) ? 'used' : ''}">${levelLabel(lv)}</button>`;
-    });
-    $('tabs').innerHTML = html;
+  // ---------------- 화면: 맨 윗줄 = 경로가 지나가는 층 (경로가 있을 때만) ----------------
+  // 예: 바깥 › 303관 B1층 › 303관 6층 › 바깥 › 310관 1층. 지금 보는 구간은 진하게, 누르면 그 층으로
+  // 건물 안 다른 층은 평면도 오른쪽 층 버튼(renderFloorUI)으로 봄
+  let shownLevel = 'out', current = null, activeStep = -1, chipSeg = -1;
+  function routeSegs() { // 경로를 같은 층끼리 묶은 구간 [{ lv, i0, i1 }] (i0~i1 = 경로 점 번호)
+    const segs = [];
+    current.route.path.forEach((id, i) => { const lv = nodes[id].level, s = segs[segs.length - 1]; if (s && s.lv === lv) s.i1 = i; else segs.push({ lv, i0: i, i1: i }); });
+    return segs;
   }
-  $('tabs').onclick = (ev) => { const b = ev.target.closest('button'); if (b) show(b.dataset.lv); };
+  function activeSegIdx(segs) {
+    if (activeStep >= 0) { // 단계를 보고 있으면 그 단계가 있는 구간
+      const st = current.steps[activeStep], k = st.nodes.findIndex((id) => nodes[id].level === st.level);
+      const p = st.i0 + Math.max(0, k), i = segs.findIndex((s) => p >= s.i0 && p <= s.i1);
+      if (i >= 0) return i;
+    }
+    if (chipSeg >= 0 && segs[chipSeg] && segs[chipSeg].lv === shownLevel) return chipSeg; // 방금 누른 칸
+    return segs.findIndex((s) => s.lv === shownLevel);
+  }
+  function renderTabs() {
+    const bar = $('tabs'), wasHidden = bar.hidden;
+    bar.hidden = !current;
+    if (wasHidden !== bar.hidden) map.invalidateSize(); // 줄이 생기거나 없어지면 지도 크기 다시 계산
+    renderFloorUI();
+    if (!current) { bar.innerHTML = ''; return; }
+    const segs = routeSegs(), on = activeSegIdx(segs);
+    bar.innerHTML = segs.map((s, i) => (i ? '<span class="arrow">›</span>' : '') +
+      `<button data-seg="${i}" data-lv="${s.lv}" class="${i === on ? 'on' : ''}">${s.lv === 'out' ? '🚶 ' + t('outside') : levelLabel(s.lv)}</button>`).join('');
+  }
+  $('tabs').onclick = (ev) => { const b = ev.target.closest('button'); if (b) { chipSeg = +b.dataset.seg; show(b.dataset.lv); } };
+
+  // ---------------- 평면도를 볼 때: 왼쪽 위 "← 지도", 오른쪽 그 건물 층 버튼 (경로가 지나가는 층은 점) ----------------
+  // 건물마다 출입구가 있는 층 (data.js에서 종류가 D인 점) → 위층부터 순서대로
+  const doorFloors = (bid) => buildings.find((x) => x.id === bid).levels.filter((L) => Object.values(nodes).some((n) => n.kind === 'door' && n.level === `${bid}:${L}`));
+  function renderFloorUI() {
+    const inFloor = shownLevel !== 'out';
+    $('floorBack').hidden = !inFloor; $('floorPicker').hidden = !inFloor; $('doorCard').hidden = !inFloor;
+    if (!inFloor) return;
+    const [bid] = shownLevel.split(':'), b = buildings.find((x) => x.id === bid);
+    const used = new Set(current ? current.route.path.map((id) => nodes[id].level) : []);
+    const doors = doorFloors(bid);
+    $('floorPicker').innerHTML = `<div class="fp-b">${t('bldg', bid)}</div>` + b.levels.map((L) => {
+      const lv = `${bid}:${L}`, hasDoor = doors.includes(L);
+      return `<button type="button" data-lv="${lv}" class="${lv === shownLevel ? 'on' : ''} ${used.has(lv) ? 'used' : ''}" aria-label="${floorLabel(L)}${hasDoor ? ' · ' + t('doorShort') : ''}">${L}${hasDoor ? '<i class="door">🚪</i>' : ''}</button>`;
+    }).join('');
+    // 한 구석(왼쪽 아래) 출입구 안내: "🚪 이 건물 출입구  [B1층] [6층]" — 누르면 그 층으로
+    $('doorCard').innerHTML = `<b>${t('doorTitle')}</b>` + (doors.length
+      ? doors.map((L) => `<button type="button" data-lv="${bid}:${L}" class="${`${bid}:${L}` === shownLevel ? 'on' : ''}">${floorLabel(L)}</button>`).join('')
+      : `<span>${t('doorNone')}</span>`);
+  }
+  $('floorPicker').onclick = (ev) => { const b = ev.target.closest('button'); if (b) { chipSeg = -1; show(b.dataset.lv); } };
+  $('doorCard').onclick = (ev) => { const b = ev.target.closest('button'); if (b) { chipSeg = -1; show(b.dataset.lv); } };
+  $('floorBack').onclick = () => { chipSeg = -1; show('out'); };
 
   // ---------------- 외부 지도 (Leaflet) ----------------
   // 캠퍼스 밖으로 너무 멀리 나가지 않도록 범위 제한
@@ -766,7 +802,7 @@
     $('floor').style.display = isOut ? 'none' : 'flex';
     if (isOut) { map.invalidateSize(); drawRouteOnMap(); } else drawFloor(lv);
     renderTabs();
-    // 고른 층 탭을 탭 줄 가운데로 (페이지 전체는 움직이지 않게 탭 줄만 옆으로 스크롤)
+    // 지금 구간 칸을 줄 가운데로 (페이지 전체는 움직이지 않게 줄만 옆으로 스크롤)
     const tb = $('tabs').querySelector('button.on');
     if (tb) $('tabs').scrollTo({ left: tb.offsetLeft - ($('tabs').clientWidth - tb.offsetWidth) / 2, behavior: 'smooth' });
   }
@@ -858,7 +894,7 @@
       return;
     }
     const steps = buildSteps(route);
-    current = { route, steps }; activeStep = -1;
+    current = { route, steps }; activeStep = -1; chipSeg = -1;
     const nEV = route.edges.filter((e) => e.type === 'elevator').length;
     const nStairs = route.edges.filter((e) => e.type === 'stairs').length;
     const tags = [nEV ? t('evCount', nEV) : null, nStairs ? t('stCount', nStairs) : t('noStairs')].filter(Boolean).join(' · ');
