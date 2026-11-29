@@ -150,16 +150,40 @@
         : '<div class="none">찾는 장소가 없어요. 건물 이름·층·방 번호로 찾아보세요.</div>';
       box.hidden = false;
     };
+    // 목록 높이를 "입력칸 아래 ~ 키보드 위" 보이는 공간에 맞춤 (휴대폰 키보드가 목록을 가리지 않게)
+    const fit = () => {
+      if (box.hidden) return;
+      const vv = window.visualViewport;
+      const bottom = vv ? vv.offsetTop + vv.height : innerHeight;
+      box.style.maxHeight = Math.max(110, Math.min(300, bottom - inp.getBoundingClientRect().bottom - 12)) + 'px';
+    };
+    if (window.visualViewport) { visualViewport.addEventListener('resize', fit); visualViewport.addEventListener('scroll', fit); }
     inp.addEventListener('focus', () => {
       inp.select();
-      if (isPhone() && sheetState !== 'full') setSheet('full'); // 휴대폰 키보드에 가리지 않게 패널을 높게
       // 처음엔 전체 목록 (지금 고른 장소 이름이 들어 있으면 그걸로 거르지 않음)
       list = placeIds(); act = -1;
       box.innerHTML = list.map((id) => `<button type="button" role="option" data-id="${id}">${sugLabel(id, '')}</button>`).join('');
       box.hidden = false;
+      fit();
+      if (isPhone()) {
+        // 휴대폰: 패널을 높게 올리고, 입력칸을 패널 맨 위로 스크롤 → 목록이 입력칸 바로 아래, 키보드 위에 보이게
+        if (sheetState !== 'full') setSheet('full');
+        document.body.classList.add('typing'); // 패널 아래에 여유 공간을 만들어 입력칸을 위로 올릴 수 있게
+        const lift = () => {
+          const s = $('sheet');
+          s.scrollTop += inp.getBoundingClientRect().top - s.getBoundingClientRect().top - 54;
+          fit();
+        };
+        lift(); setTimeout(lift, 320); setTimeout(lift, 700); // 패널이 올라가고 키보드가 뜬 뒤에도 한 번 더
+      }
     });
-    inp.addEventListener('input', () => { act = -1; render(); });
+    // 글자 입력마다 목록 갱신. 일부 휴대폰 한글 키보드는 'input'이 늦게 와서 keyup·조합 중에도 갱신
+    const onType = () => { act = -1; render(); fit(); };
+    inp.addEventListener('input', onType);
+    inp.addEventListener('compositionupdate', () => setTimeout(onType, 0));
+    inp.addEventListener('keyup', (ev) => { if (!['ArrowDown', 'ArrowUp', 'Enter', 'Escape'].includes(ev.key)) onType(); });
     inp.addEventListener('keydown', (ev) => {
+      if (box.hidden || ev.isComposing) return; // 한글 조합 중 Enter는 무시
       if (box.hidden) return;
       if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
         ev.preventDefault();
@@ -178,7 +202,10 @@
       const b = ev.target.closest('button'); if (!b) return;
       setPlace(which, b.dataset.id); close(); inp.blur();
     });
-    inp.addEventListener('blur', () => { setTimeout(close, 150); setPlace(which, $(which).value); }); // 고르지 않고 나가면 원래 장소로
+    inp.addEventListener('blur', () => {
+      setTimeout(close, 150); setPlace(which, $(which).value);
+      setTimeout(() => { if (!document.activeElement || !document.activeElement.matches('.combo input')) document.body.classList.remove('typing'); }, 200);
+    }); // 고르지 않고 나가면 원래 장소로
   }
   bindSearch('from'); bindSearch('to');
   setPlace('from', $('from').value); setPlace('to', $('to').value);
