@@ -138,6 +138,7 @@
   .leaflet-tooltip.bname { background: rgba(255,255,255,.85); border: 0; box-shadow: none; color: #475467; font-size: 11px; padding: 1px 5px; }
   .leaflet-tooltip.bname::before { display: none; }
   #map.far .leaflet-tooltip.bname { display: none; }
+  #map.veryfar .leaflet-tooltip.bmain { display: none; } /* 많이 축소하면 길찾기 건물 이름도 숨김 (app.js syncNames) */
   .leaflet-tooltip.bmain { font-weight: 700; }
   .leaflet-tooltip.bmain.dim { font-weight: 400; color: #667085; opacity: .85; }
   .profile { background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 8px 6px 4px; margin: 4px 0 10px; }
@@ -338,9 +339,9 @@
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <script src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.0.22/leaflet-maplibre-gl.js"></script>
 <!-- ?v= 버전: 파일을 고치면 숫자를 바꿔서, 휴대폰 브라우저가 예전 파일을 쓰지 않게 함 -->
-<script src="data.js?v=20261130e"></script>
-<script src="i18n.js?v=20261130e"></script>
-<script src="app.js?v=20261130e"></script>
+<script src="data.js?v=20261130f"></script>
+<script src="i18n.js?v=20261130f"></script>
+<script src="app.js?v=20261130f"></script>
 <script>
   (function () {
     const s = document.getElementById('splash');

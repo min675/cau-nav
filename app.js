@@ -623,8 +623,15 @@
       if (tt && tt.getElement()) tt.getElement().classList.toggle('dim', !on);
     });
   }
-  const syncNames = () => $('map').classList.toggle('far', map.getZoom() < 18);
-  map.on('zoomend', syncNames); syncNames();
+  // 축소하면 건물 이름을 숨김 (이름표가 지도를 덮지 않게). 휴대폰은 화면이 좁아 조금 더 일찍 숨김
+  //  far: 그 밖의 건물 이름 숨김 / veryfar: 길찾기 건물 3개 이름까지 숨김
+  const NAME_ZOOM = { far: [18, 18.5], veryfar: [17.2, 17.7] }; // [컴퓨터, 휴대폰]
+  const syncNames = () => {
+    const z = map.getZoom(), k = isPhone() ? 1 : 0;
+    $('map').classList.toggle('far', z < NAME_ZOOM.far[k]);
+    $('map').classList.toggle('veryfar', z < NAME_ZOOM.veryfar[k]);
+  };
+  map.on('zoom zoomend', syncNames); addEventListener('resize', syncNames); syncNames(); // 'zoom': 두 손가락 확대 중에도 바로 반영
 
   // 외부 길 (공사 상태가 바뀌면 다시 그림)
   const baseLayer = L.layerGroup().addTo(map);
