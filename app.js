@@ -1,7 +1,10 @@
 (function () {
-  const { buildings, nodes, edges, floors, center } = window.CAMPUS;
+  const { campus, buildings, others = [], othersNo = {}, nodes, edges, floors, center } = window.CAMPUS;
   const bName = (id) => buildings.find((b) => b.id === id).name;
   const $ = (id) => document.getElementById(id);
+  // 관리용 기능(공사 구간 편집, 좌표 확인)은 주소 끝에 ?admin 이 있을 때만 보임
+  if (/[?&]admin\b/.test(location.search)) document.body.classList.add('admin');
+  const isPhone = () => matchMedia('(max-width: 760px)').matches;
 
   // ---------------- 사용자 상태별 경로 규칙 ----------------
   // cost 함수가 Infinity를 돌려주면 그 길은 쓰지 않습니다.
@@ -12,6 +15,7 @@
     rain: { label: '비 오는 날', desc: '실외 구간 최소화', cost: (e) => e.time * (e.outdoor ? 3 : 1) },
   };
   let profile = 'shortest';
+  const BCOLOR = { '203': '#3e8ef7', '303': '#7a5af8', '310': '#ef8a17' }; // 건물별 색 (지도·단면도)
 
   // ---------------- 층 이름 ----------------
   const levelLabel = (lv) => {
@@ -123,40 +127,188 @@
   $('tabs').onclick = (ev) => { const b = ev.target.closest('button'); if (b) show(b.dataset.lv); };
 
   // ---------------- 외부 지도 (Leaflet) ----------------
-  const map = L.map('map', { zoomControl: true }).setView(center, 18);
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  // 캠퍼스 밖으로 너무 멀리 나가지 않도록 범위 제한
+  const campusBounds = L.latLngBounds(campus);
+  const map = L.map('map', { zoomControl: true, minZoom: 16, maxBounds: campusBounds.pad(0.6), maxBoundsViscosity: 0.8 }).setView(center, 18);
+  // 지도 배경: OpenFreeMap(키 필요 없음) 벡터 지도를 부드러운 색으로 바꿔서 사용.
+  // 불러오지 못하면 기존 OpenStreetMap 그림 지도로 대신함
+  const osmFallback = () => L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
     maxZoom: 19, attribution: '&copy; OpenStreetMap contributors',
   }).addTo(map);
-
-  buildings.forEach((b) => {
-    const poly = L.polygon(b.outline, { color: '#5b6478', weight: 1, fillColor: '#c9d3e6', fillOpacity: 0.55 }).addTo(map);
-    poly.bindTooltip(`${b.name} (${b.id}관)`, { permanent: true, direction: 'center', className: '' });
-    poly.on('click', () => { if (!$('coordMode').checked) show(`${b.id}:${b.levels[0]}`); });
-  });
-
-  edges.forEach((e) => {
-    const A = nodes[e.a], B = nodes[e.b];
-    if (A.level !== 'out' || B.level !== 'out') return;
-    const ll = [[A.lat, A.lng], [B.lat, B.lng]];
-    let style = { color: '#8b95a7', weight: 4, opacity: 0.8 };
-    if (e.type === 'stairs') style = { color: '#8b95a7', weight: 4, dashArray: '4 6' };
-    if (e.steep) style = { color: '#b07a3b', weight: 4 };
-    if (e.construction) style = { color: '#e8770e', weight: 6, dashArray: '8 6' };
-    const line = L.polyline(ll, style).addTo(map);
-    if (e.note) line.bindTooltip(e.note);
-    if (e.construction) {
-      L.marker([(A.lat + B.lat) / 2, (A.lng + B.lng) / 2], {
-        icon: L.divIcon({ html: '<div style="font-size:20px">🚧</div>', className: '', iconSize: [24, 24], iconAnchor: [12, 12] }),
-      }).bindTooltip('공사중: ' + (e.note || '')).addTo(map);
+  function softStyle(style) {
+    const DROP = ['natural_earth', 'building-3d', 'poi_r20', 'poi_r7', 'poi_r1', 'road_one_way_arrow', 'road_one_way_arrow_opposite'];
+    style.layers = style.layers.filter((l) => !DROP.includes(l.id));
+    const paint = (l, k, v) => { l.paint = l.paint || {}; l.paint[k] = v; };
+    style.layers.forEach((l) => {
+      const id = l.id;
+      if (l.layout && l.layout['text-field']) l.layout['text-field'] = ['coalesce', ['get', 'name:ko'], ['get', 'name']]; // 한글 이름
+      if (l.type === 'symbol') { paint(l, 'text-color', '#5f6672'); paint(l, 'text-halo-color', '#ffffff'); paint(l, 'text-halo-width', 1.6); }
+      if (id === 'background') paint(l, 'background-color', '#f4f4f1');
+      else if (/^(park|landcover_grass|landcover_wood|landuse_pitch)$/.test(id)) { paint(l, 'fill-color', '#d5ecc8'); paint(l, 'fill-opacity', 1); }
+      else if (id === 'park_outline') paint(l, 'line-opacity', 0);
+      else if (/^landuse_(school|hospital|residential|cemetery)$/.test(id)) { paint(l, 'fill-color', '#efeeea'); paint(l, 'fill-opacity', 1); }
+      else if (id === 'water') paint(l, 'fill-color', '#a8d5f2');
+      else if (l.type === 'line' && /^waterway/.test(id)) paint(l, 'line-color', '#a8d5f2');
+      else if (id === 'building') { paint(l, 'fill-color', '#e6e3dd'); paint(l, 'fill-outline-color', '#d6d1c8'); }
+      else if (l.type === 'line' && /casing/.test(id)) paint(l, 'line-color', /trunk_primary|motorway/.test(id) ? '#e8c873' : '#dcd8d0');
+      else if (l.type === 'line' && /trunk_primary|motorway/.test(id)) paint(l, 'line-color', '#ffe7a3');
+      else if (l.type === 'line' && /^(road|bridge|tunnel)_/.test(id) && !/rail/.test(id)) paint(l, 'line-color', '#ffffff');
+    });
+    // 건물 사이 길이 잘 보이도록
+    // 1) 캠퍼스 땅은 살짝 어둡게 → 흰 길이 도드라짐
+    style.layers.forEach((l) => { if (l.id === 'landuse_school') paint(l, 'fill-color', '#e7e4dc'); });
+    // 2) 광장·보행 구역(면): 빗금 대신 밝은 흰색 + 테두리
+    style.layers.forEach((l) => {
+      if (l.id !== 'road_area_pattern') return;
+      delete l.paint['fill-pattern'];
+      paint(l, 'fill-color', '#fcfbf8'); paint(l, 'fill-outline-color', '#d3cdc2');
+    });
+    // 3) 보행로(선): 점선 대신 굵은 흰 선 + 회색 테두리
+    const pathW = ['interpolate', ['exponential', 1.2], ['zoom'], 14, 1.2, 17, 3.5, 20, 11];
+    const caseW = ['interpolate', ['exponential', 1.2], ['zoom'], 14, 2.4, 17, 6, 20, 16];
+    for (let i = style.layers.length - 1; i >= 0; i--) {
+      const l = style.layers[i];
+      if (!['road_path_pedestrian', 'tunnel_path_pedestrian', 'bridge_path_pedestrian'].includes(l.id)) continue;
+      delete l.paint['line-dasharray'];
+      paint(l, 'line-color', '#ffffff'); paint(l, 'line-width', pathW);
+      const c = JSON.parse(JSON.stringify(l));
+      c.id = l.id + '_edge'; c.paint = { 'line-color': '#c9c2b6', 'line-width': caseW };
+      style.layers.splice(i, 0, c); // 흰 선 바로 아래에 테두리
     }
-  });
-  Object.values(nodes).filter((n) => n.level === 'out').forEach((n) => {
-    L.circleMarker([n.lat, n.lng], { radius: 4, color: '#5b6478', fillColor: '#fff', fillOpacity: 1, weight: 2 }).bindTooltip(n.name).addTo(map);
-  });
+    // 4) 차가 다니는 좁은 길(서비스 도로)도 조금 굵게
+    style.layers.forEach((l) => {
+      if (l.id === 'road_service_track') paint(l, 'line-width', ['interpolate', ['exponential', 1.2], ['zoom'], 15.5, 0, 16, 2.5, 20, 9]);
+      if (l.id === 'road_service_track_casing') { paint(l, 'line-width', ['interpolate', ['exponential', 1.2], ['zoom'], 15, 1, 16, 4.5, 20, 13]); paint(l, 'line-color', '#c9c2b6'); }
+    });
+    return style;
+  }
+  if (window.maplibregl && L.maplibreGL) {
+    fetch('https://tiles.openfreemap.org/styles/liberty')
+      .then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then((style) => L.maplibreGL({
+        style: softStyle(style),
+        attribution: '<a href="https://openfreemap.org" target="_blank">OpenFreeMap</a> &copy; <a href="https://www.openmaptiles.org/" target="_blank">OpenMapTiles</a> &copy; OpenStreetMap contributors',
+      }).addTo(map))
+      .catch(osmFallback);
+  } else osmFallback();
+  // 중앙대 강조: 캠퍼스 바깥은 흐리게 덮고, 캠퍼스 경계는 진하게
+  const world = [[-89, -179], [-89, 179], [89, 179], [89, -179]];
+  L.polygon([world, campus], { stroke: false, fillColor: '#3a4256', fillOpacity: 0.3, interactive: false }).addTo(map);
+  L.polygon(campus, { color: '#1f5bd8', weight: 3, fill: false, interactive: false }).addTo(map);
+  window.CAU_MAP = map; // 점검용 (브라우저 개발자 도구에서 지도 이동·확대 확인)
+  // 캠퍼스 이름표: 건물을 가리지 않도록 지도 위가 아니라 오른쪽 위 구석에 고정
+  const campusTag = L.control({ position: 'topright' });
+  campusTag.onAdd = () => {
+    const d = L.DomUtil.create('div');
+    d.innerHTML = '<div style="background:#1f5bd8;color:#fff;font-size:12.5px;font-weight:700;padding:4px 10px;border-radius:13px;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,.3)">중앙대학교 서울캠퍼스</div>';
+    return d;
+  };
+  campusTag.addTo(map);
 
+  // 건물: 그림자 + 옆면 + 지붕을 겹쳐 그려 입체처럼 보이게 (진짜 3D는 아님)
+  const mix = (hex, to, k) => { // hex 색을 to(흰색 255 / 검은색 0) 쪽으로 k만큼 섞기
+    const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    return '#' + c.map((v) => Math.round(v + (to - v) * k).toString(16).padStart(2, '0')).join('');
+  };
+  // ring: 윤곽, floorsN: 층 수, col: 색, roofK: 지붕을 흰색 쪽으로 섞는 정도, holes: 안뜰 윤곽 목록. 지붕 다각형을 돌려줌
+  function drawBlock(ring, floorsN, col, roofK, holes = []) {
+    const up = 0.00003 + 0.0000035 * floorsN; // 지붕을 위(북쪽)로 올린 만큼 = 높이 느낌 (붙어 있는 건물끼리 덜 겹치게 낮게)
+    L.polygon(ring.map(([la, ln]) => [la - up * 0.3, ln + up * 0.7]), { stroke: false, fillColor: '#000', fillOpacity: 0.09, interactive: false }).addTo(map);
+    const sides = ring.map((p, i) => { const q = ring[(i + 1) % ring.length]; return [p, q, [q[0] + up, q[1]], [p[0] + up, p[1]]]; })
+      .sort((s1, s2) => (s2[0][0] + s2[1][0]) - (s1[0][0] + s1[1][0])) // 먼 면(북쪽)부터
+      .map((sd) => L.polygon(sd, { interactive: false, weight: 0.6, fillOpacity: 0.95 }).addTo(map));
+    const lift = (r) => r.map(([la, ln]) => [la + up, ln]);
+    const roof = L.polygon([lift(ring), ...holes.map(lift)], { weight: 1.2, fillOpacity: 1 }).addTo(map);
+    roof.sides = sides;
+    tone(roof, col, roofK);
+    return roof;
+  }
+  // 건물 색 바꾸기 (옆면·지붕)
+  function tone(roof, col, roofK) {
+    roof.sides.forEach((p) => p.setStyle({ color: mix(col, 0, 0.35), fillColor: mix(col, 0, 0.15) }));
+    roof.setStyle({ color: mix(col, 0, 0.25), fillColor: mix(col, 255, roofK) });
+  }
+  const GRAY = '#8792a8';
+  // 모든 건물을 북쪽(먼 쪽)부터 남쪽(가까운 쪽) 순서로 그려야 앞 건물이 뒤 건물을 자연스럽게 가림
+  const blocks = [];
+  // 그 밖의 캠퍼스 건물: 회색 계열, 이름은 가까이 확대했을 때만
+  others.forEach(([name, n, ring, holes]) => blocks.push({
+    ring, holes, n: n || 4, col: GRAY, roofK: 0.55,
+    done: (roof) => {
+      const guess = name.endsWith(' (추정)'), base = name.replace(' (추정)', '');
+      const label = othersNo[name] ? `${base} (${othersNo[name]}관${guess ? ', 추정' : ''})` : name;
+      if (name) roof.bindTooltip(label, { permanent: true, direction: 'center', className: 'bname' });
+    },
+  }));
+  // 길찾기 건물 3개: 건물 색으로 진하게 (경로를 찾으면 지나가는 건물만 색, 나머지는 회색 → paintMain)
+  const mainRoof = {};
+  buildings.forEach((b) => blocks.push({
+    ring: b.outline, holes: [], n: b.levels.length, col: BCOLOR[b.id] || '#5b6478', roofK: 0.45,
+    done: (poly) => {
+      mainRoof[b.id] = poly;
+      poly.bindTooltip(`${b.name} (${b.id}관)`, { permanent: true, direction: 'center', className: 'bmain' });
+      poly.on('click', () => { if (!$('coordMode').checked && !$('consMode').checked) show(`${b.id}:${b.levels[0]}`); });
+    },
+  }));
+  const southEdge = (bk) => Math.min(...bk.ring.map((p) => p[0]));
+  blocks.sort((a, b) => southEdge(b) - southEdge(a))
+    .forEach((bk) => bk.done(drawBlock(bk.ring, bk.n, bk.col, bk.roofK, bk.holes)));
+  function paintMain() {
+    const used = current ? new Set(current.route.path.map((id) => nodes[id].level.split(':')[0])) : null;
+    buildings.forEach((b) => {
+      const on = !used || used.has(b.id);
+      tone(mainRoof[b.id], on ? BCOLOR[b.id] : GRAY, on ? 0.45 : 0.55);
+      const tt = mainRoof[b.id].getTooltip();
+      if (tt && tt.getElement()) tt.getElement().classList.toggle('dim', !on);
+    });
+  }
+  const syncNames = () => $('map').classList.toggle('far', map.getZoom() < 18);
+  map.on('zoomend', syncNames); syncNames();
+
+  // 외부 길 (공사 상태가 바뀌면 다시 그림)
+  const baseLayer = L.layerGroup().addTo(map);
   const routeLayer = L.layerGroup().addTo(map);
+  map.createPane('hit').style.zIndex = 650; // 편집 모드에서 길을 누르기 쉽게 하는 투명한 굵은 선
+  const hitLayer = L.layerGroup().addTo(map);
+  function drawBase() {
+    baseLayer.clearLayers(); hitLayer.clearLayers();
+    const editing = $('consMode').checked;
+    edges.forEach((e) => {
+      const A = nodes[e.a], B = nodes[e.b];
+      if (A.level !== 'out' || B.level !== 'out') return;
+      const ll = [[A.lat, A.lng], [B.lat, B.lng]];
+      let style = { color: '#8b95a7', weight: 4, opacity: 0.8 };
+      if (e.type === 'stairs') style = { color: '#8b95a7', weight: 4, dashArray: '4 6' };
+      if (e.steep) style = { color: '#b07a3b', weight: 4 };
+      if (e.construction) style = { color: '#e8770e', weight: 6, dashArray: '8 6' };
+      const line = L.polyline(ll, style).addTo(baseLayer);
+      if (e.note) line.bindTooltip(e.note);
+      if (e.construction) {
+        L.marker([(A.lat + B.lat) / 2, (A.lng + B.lng) / 2], {
+          icon: L.divIcon({ html: '<div style="font-size:20px">🚧</div>', className: '', iconSize: [24, 24], iconAnchor: [12, 12] }),
+        }).bindTooltip('공사중: ' + (e.note || '')).addTo(baseLayer);
+      }
+      if (editing) {
+        const hit = L.polyline(ll, { pane: 'hit', color: '#e8770e', opacity: 0.12, weight: 22 }).addTo(hitLayer);
+        hit.bindTooltip(e.construction ? `🚧 ${e.note} · 눌러서 공사 해제` : '눌러서 공사중으로 표시', { sticky: true });
+        hit.on('click', (ev) => { L.DomEvent.stop(ev); toggleOutdoor(e); });
+      }
+    });
+    Object.values(nodes).filter((n) => n.level === 'out').forEach((n) => {
+      L.circleMarker([n.lat, n.lng], { radius: 4, color: '#5b6478', fillColor: '#fff', fillOpacity: 1, weight: 2 }).bindTooltip(n.name).addTo(baseLayer);
+    });
+    // 출입구 아이콘 (건물 색 테두리)
+    edges.filter((e) => e.type === 'door').forEach((e) => {
+      const o = nodes[e.a].level === 'out' ? nodes[e.a] : nodes[e.b], d = o === nodes[e.a] ? nodes[e.b] : nodes[e.a];
+      const col = BCOLOR[d.level.split(':')[0]] || '#5b6478';
+      L.marker([o.lat, o.lng], {
+        icon: L.divIcon({ className: '', iconSize: [22, 22], iconAnchor: [11, 11], html: `<div style="width:22px;height:22px;border-radius:50%;background:#fff;border:2px solid ${col};display:flex;align-items:center;justify-content:center;font-size:12px;box-shadow:0 1px 3px rgba(0,0,0,.3)">🚪</div>` }),
+      }).bindTooltip(d.name).addTo(baseLayer);
+    });
+  }
   function drawRouteOnMap() {
     routeLayer.clearLayers();
+    paintMain();
     if (!current) return;
     const { route } = current;
     for (let i = 0; i < route.edges.length; i++) {
@@ -169,12 +321,7 @@
     const S = nodes[route.path[0]], E = nodes[route.path[route.path.length - 1]];
     if (S.level === 'out') L.marker([S.lat, S.lng], { icon: pin('출발', '#12b76a') }).addTo(routeLayer);
     if (E.level === 'out') L.marker([E.lat, E.lng], { icon: pin('도착', '#d92d20') }).addTo(routeLayer);
-    // 건물로 들어가는 지점 표시
-    route.edges.forEach((e, i) => {
-      if (e.type !== 'door') return;
-      const o = [nodes[route.path[i]], nodes[route.path[i + 1]]].find((n) => n.level === 'out');
-      L.marker([o.lat, o.lng], { icon: L.divIcon({ html: '<div style="font-size:18px">🚪</div>', className: '', iconSize: [22, 22], iconAnchor: [11, 11] }) }).addTo(routeLayer);
-    });
+    // 출입구 아이콘은 drawBase에서 항상 그림
   }
   function pin(text, color) {
     return L.divIcon({ className: '', iconSize: [44, 24], iconAnchor: [22, 30], html: `<div style="background:${color};color:#fff;font-size:12px;font-weight:700;padding:3px 8px;border-radius:12px;text-align:center;box-shadow:0 1px 4px rgba(0,0,0,.3)">${text}</div>` });
@@ -232,6 +379,10 @@
     const sNode = nodes[lv + ':S'];
     const blocked = edges.find((e) => e.construction && (e.a === sNode.id || e.b === sNode.id));
     if (blocked) s += textLines(sNode.x, sNode.y - fs * 2.5, '🚧 공사중: ' + blocked.note, fs, 'var(--warn)', 700);
+    // 점검중인 엘리베이터
+    const eNode = nodes[lv + ':E'];
+    const evOff = edges.find((e) => e.construction && e.type === 'elevator' && (e.a === eNode.id || e.b === eNode.id));
+    if (evOff) s += textLines(eNode.x, eNode.y + fs * 2.5, '🚧 ' + evOff.note, fs, 'var(--warn)', 700);
     // 출입구
     Object.values(nodes).filter((n) => n.level === lv && n.kind === 'door').forEach((n) => { s += textLines(n.x, n.y, '🚪', fs * 2); });
     // 경로
@@ -261,10 +412,18 @@
     s += '</svg>';
     const head = `<div class="floorhead"><b>${bName(bid)} (${bid}관) · ${L}층</b>` +
       (f.plain ? '<span class="tag warn">평면도 사진 필요</span>' : '<span class="tag">안내도 사진을 단순화한 그림</span>') +
-      (f.photo && photoOk[f.photo] ? `<a href="${f.photo}" target="_blank">원본 사진 보기</a>` : '') + '</div>';
+      (f.photo && photoOk[f.photo] ? `<a href="${f.photo}" target="_blank">원본 사진 보기</a>` : '') +
+      `<button class="btn zoomBtn" type="button">${$('floor').classList.contains('big') ? '🔍 화면에 맞추기' : '🔍 크게 보기'}</button></div>`;
     if (f.photo) probePhoto(f.photo);
     $('floor').innerHTML = head + s;
   }
+
+  // 평면도 크게 보기 ↔ 화면에 맞추기 (크게 보면 손가락으로 밀어서 이동)
+  $('floor').addEventListener('click', (ev) => {
+    if (!ev.target.closest('.zoomBtn')) return;
+    $('floor').classList.toggle('big');
+    drawFloor(shownLevel);
+  });
 
   // ---------------- 보기 전환 ----------------
   function show(lv) {
@@ -274,7 +433,66 @@
     $('floor').style.display = isOut ? 'none' : 'flex';
     if (isOut) { map.invalidateSize(); drawRouteOnMap(); } else drawFloor(lv);
     renderTabs();
-    const t = $('tabs').querySelector('button.on'); if (t) t.scrollIntoView({ block: 'nearest', inline: 'center' });
+    // 고른 층 탭을 탭 줄 가운데로 (페이지 전체는 움직이지 않게 탭 줄만 옆으로 스크롤)
+    const t = $('tabs').querySelector('button.on');
+    if (t) $('tabs').scrollTo({ left: t.offsetLeft - ($('tabs').clientWidth - t.offsetWidth) / 2, behavior: 'smooth' });
+  }
+
+  // ---------------- 경로 단면도 (옆에서 본 모습) ----------------
+  // 가로 = 걸린 시간, 세로 = 대략적인 높이(층 단위). 건물 안 구간은 건물 색 띠로 표시
+  const altOf = (n) => {
+    if (n.level === 'out') return n.alt || 0;
+    const [bid, L] = n.level.split(':');
+    const b = buildings.find((x) => x.id === bid);
+    return (b.alt0 || 0) + (b.levels.length - 1 - b.levels.indexOf(L));
+  };
+  function profileSVG(route) {
+    const W = 328, H = 168, pl = 10, pr = 10, pt = 30, pb = 34;
+    const pts = []; let t = 0;
+    route.path.forEach((id, i) => { if (i) t += route.edges[i - 1].time; pts.push({ n: nodes[id], t, a: altOf(nodes[id]) }); });
+    const T = t || 1;
+    const aMin = Math.min(...pts.map((p) => p.a)) - 0.6, aMax = Math.max(...pts.map((p) => p.a)) + 0.6;
+    const X = (v) => pl + (v / T) * (W - pl - pr);
+    const Y = (a) => pt + ((aMax - a) / (aMax - aMin)) * (H - pt - pb);
+    let s = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="경로 단면도">`;
+    // 땅 기준선
+    s += `<line x1="${pl}" y1="${Y(0)}" x2="${W - pr}" y2="${Y(0)}" stroke="var(--line)" stroke-dasharray="3 3"/>`;
+    // 건물 띠
+    let i = 0;
+    while (i < pts.length) {
+      if (pts[i].n.level === 'out') { i++; continue; }
+      const bid = pts[i].n.level.split(':')[0];
+      let j = i; while (j + 1 < pts.length && pts[j + 1].n.level !== 'out' && pts[j + 1].n.level.split(':')[0] === bid) j++;
+      const seg = pts.slice(i, j + 1), lo = Math.min(...seg.map((p) => p.a)), hi = Math.max(...seg.map((p) => p.a));
+      const col = BCOLOR[bid] || '#5b6478';
+      const x1 = X(seg[0].t), x2 = Math.max(X(seg[seg.length - 1].t), x1 + 14);
+      s += `<rect x="${x1}" y="${Y(hi + 0.5)}" width="${x2 - x1}" height="${Y(lo - 0.5) - Y(hi + 0.5)}" rx="4" fill="${col}" fill-opacity=".13" stroke="${col}" stroke-opacity=".5"/>`;
+      s += `<text x="${(x1 + x2) / 2}" y="${Y(lo - 0.5) + 11}" text-anchor="middle" font-size="10" font-weight="700" fill="${col}">${bid}관</text>`;
+      i = j + 1;
+    }
+    // 경로 선
+    route.edges.forEach((e, k) => {
+      const A = pts[k], B = pts[k + 1];
+      let st = 'stroke="var(--route)" stroke-width="3"';
+      if (e.type === 'elevator') st = 'stroke="#7a5af8" stroke-width="5"';
+      else if (e.type === 'stairs') st = 'stroke="#667085" stroke-width="3" stroke-dasharray="3 2"';
+      else if (e.outdoor) st = 'stroke="#12b76a" stroke-width="3"';
+      s += `<line x1="${X(A.t)}" y1="${Y(A.a)}" x2="${X(B.t)}" y2="${Y(B.a)}" ${st} stroke-linecap="round"/>`;
+      if (e.type === 'elevator') {
+        const fl = (p) => p.n.level.split(':')[1] + '층';
+        s += `<text x="${X(A.t) - 3}" y="${Y(A.a) - 5}" text-anchor="end" font-size="9.5" fill="#7a5af8">${fl(A)}</text>`;
+        s += `<text x="${X(B.t) + 4}" y="${Y(B.a) - 5}" font-size="9.5" fill="#7a5af8">🛗 ${fl(B)}</text>`;
+      }
+    });
+    const S = pts[0], E = pts[pts.length - 1];
+    s += `<circle cx="${X(S.t)}" cy="${Y(S.a)}" r="5" fill="#12b76a" stroke="#fff" stroke-width="1.5"/>`;
+    s += `<circle cx="${X(E.t)}" cy="${Y(E.a)}" r="5" fill="#d92d20" stroke="#fff" stroke-width="1.5"/>`;
+    s += `<text x="${pl}" y="${H - 18}" font-size="10" fill="var(--muted)">출발</text>`;
+    s += `<text x="${W - pr}" y="${H - 18}" text-anchor="end" font-size="10" fill="var(--muted)">약 ${fmt(T)} 뒤 도착</text>`;
+    // 범례
+    const lg = [['#12b76a', '바깥 걷기'], ['var(--route)', '건물 안'], ['#7a5af8', '엘리베이터'], ['#667085', '계단']];
+    lg.forEach(([c, l], k) => { const x = pl + k * 80; s += `<rect x="${x}" y="${H - 9}" width="12" height="4" rx="2" fill="${c}"/><text x="${x + 16}" y="${H - 4}" font-size="9.5" fill="var(--muted)">${l}</text>`; });
+    return s + '</svg>';
   }
 
   // ---------------- 경로 찾기 ----------------
@@ -293,9 +511,10 @@
     const nEV = route.edges.filter((e) => e.type === 'elevator').length;
     const nStairs = route.edges.filter((e) => e.type === 'stairs').length;
     const tags = [nEV ? `엘리베이터 ${nEV}회` : null, nStairs ? `계단 ${nStairs}구간` : '계단 없음'].filter(Boolean).join(' · ');
-    const skipped = edges.filter((e) => e.construction).map((e) => e.note).join(', ');
+    const skipped = [...new Set(edges.filter((e) => e.construction).map((e) => e.note))].join(', ');
     box.innerHTML = `
       <div class="summary"><b>약 ${fmt(route.time)}</b> · ${PROFILES[profile].label}<br><span class="m" style="color:var(--muted);font-size:13px">${tags}</span></div>
+      <div class="profile"><div class="ph">경로 단면도 <span>옆에서 본 모습 · 높이는 대략</span></div>${profileSVG(route)}</div>
       <ol class="steps">${steps.map((st, i) => `<li data-i="${i}"><span class="ic">${st.icon}</span><div><div class="t">${st.text}</div><div class="m">${st.meta}</div></div></li>`).join('')}
         <li data-i="end"><span class="ic">🏁</span><div><div class="t">도착: ${nodes[to].name}</div></div></li></ol>
       ${skipped ? `<div class="cons-label" style="margin-top:8px;color:var(--warn)">🚧 공사 구간은 피해서 안내했어요: ${skipped}</div>` : ''}`;
@@ -311,7 +530,11 @@
       if (pts.length > 1) map.fitBounds(pts, { padding: [40, 40] });
     }
   }
-  $('goBtn').onclick = run;
+  $('goBtn').onclick = () => {
+    run();
+    // 휴대폰: 위에 고정된 지도 바로 아래로 안내 목록이 오도록 스크롤
+    if (isPhone()) $('result').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   // ---------------- 사진으로 위치 찾기 (자리만 마련) ----------------
   $('photoBtn').onclick = () => $('photoInput').click();
@@ -328,5 +551,109 @@
   };
   $('photoClose').onclick = () => $('photoModal').classList.remove('open');
 
+  // ---------------- 공사 구간 편집 ----------------
+  // data.js의 공사 정보가 기본값. 화면에서 바꾼 내용은 이 브라우저(localStorage)에만 저장됨.
+  // 모두에게 보이게 하려면 "공유용 설정 복사"로 복사한 내용을 data.js에 반영해서 다시 배포.
+  const CKEY = 'cau-nav-construction';
+  const ekey = (e) => `${e.a}|${e.b}`;
+  edges.forEach((e) => { e.c0 = !!e.construction; e.n0 = e.note || ''; });
+  let consOverride = {};
+  try { consOverride = JSON.parse(localStorage.getItem(CKEY) || '{}') || {}; } catch (err) { consOverride = {}; }
+  function applyCons() {
+    edges.forEach((e) => {
+      const o = consOverride[ekey(e)];
+      if (o) { e.construction = o.on; e.note = o.on ? o.note : (e.c0 ? '' : e.n0); }
+      else { e.construction = e.c0; e.note = e.n0; }
+    });
+  }
+  function saveCons() { try { localStorage.setItem(CKEY, JSON.stringify(consOverride)); } catch (err) { /* 저장 불가 환경 */ } }
+  function setCons(e, on, note = '') {
+    if (on === e.c0 && (!on || note === e.n0)) delete consOverride[ekey(e)];
+    else consOverride[ekey(e)] = { on, note };
+  }
+  function refreshCons() {
+    applyCons(); saveCons();
+    drawBase(); renderConsEditor();
+    if (!$('result').hidden) { // 경로를 찾은 적이 있으면 다시 찾되, 보고 있던 화면과 지도 위치는 그대로
+      const lv = shownLevel, c = map.getCenter(), z = map.getZoom();
+      run(); show(lv); map.setView(c, z, { animate: false });
+    }
+    else if (shownLevel === 'out') drawRouteOnMap(); else drawFloor(shownLevel);
+  }
+  function toggleOutdoor(e) {
+    if (e.construction) setCons(e, false);
+    else {
+      const note = prompt('어떤 공사인가요? (지도와 안내에 표시돼요)', '보행로 공사');
+      if (note === null) return;
+      setCons(e, true, note.trim() || '공사중');
+    }
+    refreshCons();
+  }
+  const evEdges = (bid) => edges.filter((e) => e.type === 'elevator' && e.a.startsWith(bid + ':'));
+  const stairEdges = (bid) => edges.filter((e) => e.type === 'stairs' && e.a.startsWith(bid + ':'));
+  const consLabel = (e) => {
+    const A = nodes[e.a], B = nodes[e.b];
+    if (A.level === 'out') return `${A.name} ↔ ${B.name}`;
+    const bid = A.level.split(':')[0];
+    return `${bName(bid)} ${A.level.split(':')[1]}층↔${B.level.split(':')[1]}층 계단`;
+  };
+  function renderConsEditor() {
+    const box = $('consEditor');
+    box.hidden = !$('consMode').checked;
+    if (box.hidden) return;
+    const items = [];
+    edges.filter((e) => e.construction && e.type !== 'elevator').forEach((e) => items.push({ k: ekey(e), t: consLabel(e), n: e.note }));
+    buildings.forEach((b) => { const es = evEdges(b.id); if (es.length && es.every((e) => e.construction)) items.push({ k: 'ev:' + b.id, t: `${b.name} 엘리베이터`, n: es[0].note }); });
+    let h = '<div class="hint">지도에서 길을 누르면 공사중으로 바뀌고, 다시 누르면 풀려요. 건물 안 계단·엘리베이터는 아래에서 골라요.</div>';
+    h += `<h4>지금 공사·점검 중 (${items.length}곳)</h4>`;
+    h += items.length ? '<ul>' + items.map((it) => `<li><span>🚧 ${it.t}<br><small>${it.n}</small></span><button class="btn" data-off="${it.k}">해제</button></li>`).join('') + '</ul>' : '<div class="hint">없음</div>';
+    h += '<h4>건물 안</h4>';
+    buildings.forEach((b) => {
+      const evOn = evEdges(b.id).every((e) => e.construction);
+      h += `<details><summary>${b.name} (${b.id}관)</summary>` +
+        `<label><input type="checkbox" data-ev="${b.id}" ${evOn ? 'checked' : ''}>엘리베이터 점검중</label><br>` +
+        stairEdges(b.id).map((e) => `<label><input type="checkbox" data-st="${ekey(e)}" ${e.construction ? 'checked' : ''}>${nodes[e.a].level.split(':')[1]}↔${nodes[e.b].level.split(':')[1]}층 계단</label>`).join('') +
+        '</details>';
+    });
+    h += '<div class="acts"><button class="btn" data-act="reset">처음 상태로</button><button class="btn" data-act="export">공유용 설정 복사</button></div>';
+    h += '<div class="hint" style="margin-top:8px">바꾼 내용은 이 브라우저에만 저장돼요. 모두에게 보이게 하려면 "공유용 설정 복사"를 눌러 복사한 내용을 Claude에게 주세요.</div>';
+    box.innerHTML = h;
+  }
+  $('consEditor').onclick = (ev) => {
+    const b = ev.target.closest('button'); if (!b) return;
+    if (b.dataset.off) {
+      const k = b.dataset.off;
+      if (k.startsWith('ev:')) evEdges(k.slice(3)).forEach((e) => setCons(e, false));
+      else setCons(edges.find((e) => ekey(e) === k), false);
+      refreshCons();
+    } else if (b.dataset.act === 'reset') {
+      if (!confirm('화면에서 바꾼 공사 정보를 모두 지우고 처음 상태로 돌릴까요?')) return;
+      consOverride = {}; refreshCons();
+    } else if (b.dataset.act === 'export') {
+      const list = edges.filter((e) => e.construction).map((e) => ({ a: e.a, b: e.b, note: e.note }));
+      const text = '공사 구간 설정 (data.js에 반영해 주세요)\n' + JSON.stringify(list, null, 1);
+      let ta = $('consEditor').querySelector('textarea');
+      if (!ta) { ta = document.createElement('textarea'); ta.readOnly = true; $('consEditor').appendChild(ta); }
+      ta.value = text; ta.select();
+      if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => { b.textContent = '복사했어요 ✓'; }, () => {});
+    }
+  };
+  $('consEditor').onchange = (ev) => {
+    const c = ev.target;
+    if (c.dataset.ev) evEdges(c.dataset.ev).forEach((e) => setCons(e, c.checked, '엘리베이터 점검중'));
+    else if (c.dataset.st) setCons(edges.find((e) => ekey(e) === c.dataset.st), c.checked, '계단 공사');
+    else return;
+    refreshCons();
+  };
+  $('consMode').onchange = () => {
+    if ($('consMode').checked) { $('coordMode').checked = false; if (shownLevel !== 'out') show('out'); }
+    drawBase(); drawRouteOnMap(); renderConsEditor();
+  };
+  $('coordMode').addEventListener('change', () => {
+    if ($('coordMode').checked && $('consMode').checked) { $('consMode').checked = false; drawBase(); drawRouteOnMap(); renderConsEditor(); }
+  });
+
+  applyCons();
+  drawBase();
   renderTabs();
 })();

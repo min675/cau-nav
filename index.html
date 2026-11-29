@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>중앙대 길찾기</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
 <style>
   :root {
     --bg: #f5f6f8; --panel: #ffffff; --text: #1d2330; --muted: #667085; --line: #e3e6ec;
@@ -56,15 +57,38 @@
   .floorhead .tag { font-size: 12px; color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; }
   .floorhead .tag.warn { color: #8a4505; background: var(--warn-soft); border-color: #f3c99c; }
   .floorhead a { font-size: 12.5px; color: var(--accent); }
-  .legend { position: absolute; left: 10px; bottom: 10px; z-index: 500; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 12px; display: flex; gap: 12px; flex-wrap: wrap; max-width: calc(100% - 20px); }
+  .legend { position: absolute; left: 10px; bottom: 26px; z-index: 900; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 12px; display: flex; gap: 12px; flex-wrap: wrap; max-width: calc(100% - 20px); }
   .legend i { display: inline-block; width: 18px; height: 0; border-top: 4px solid; vertical-align: middle; margin-right: 4px; }
   .tools { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+  .tools input[type=checkbox] { width: 18px; height: 18px; vertical-align: -4px; margin-right: 4px; }
+  .tools label { display: inline-block; padding: 6px 0; }
+  body:not(.admin) .tools.admin { display: none; } /* 관리용 기능: 주소에 ?admin 이 있을 때만 */
   .modal { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: none; align-items: center; justify-content: center; z-index: 2000; padding: 16px; }
   .modal.open { display: flex; }
   .modal .box { background: var(--panel); border-radius: 12px; max-width: 420px; width: 100%; max-height: 90vh; overflow-y: auto; padding: 16px; }
   .modal img { width: 100%; border-radius: 8px; margin: 8px 0; }
   .modal .pick { display: block; width: 100%; text-align: left; margin-top: 6px; }
   .cons-label { font-size: 13px; }
+  .leaflet-tooltip.bname { background: rgba(255,255,255,.85); border: 0; box-shadow: none; color: #475467; font-size: 11px; padding: 1px 5px; }
+  .leaflet-tooltip.bname::before { display: none; }
+  #map.far .leaflet-tooltip.bname { display: none; }
+  .leaflet-tooltip.bmain { font-weight: 700; }
+  .leaflet-tooltip.bmain.dim { font-weight: 400; color: #667085; opacity: .85; }
+  .profile { background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 8px 6px 4px; margin: 4px 0 10px; }
+  .profile .ph { font-size: 13px; font-weight: 600; padding: 0 4px 2px; }
+  .profile .ph span { font-weight: 400; font-size: 11.5px; color: var(--muted); margin-left: 4px; }
+  .profile svg { display: block; width: 100%; height: auto; }
+  .cons-editor { margin-top: 8px; color: var(--text); }
+  .cons-editor .hint { color: var(--muted); font-size: 12.5px; margin-bottom: 8px; }
+  .cons-editor h4 { font-size: 13px; margin: 12px 0 4px; }
+  .cons-editor ul { list-style: none; padding: 0; margin: 0; }
+  .cons-editor li { display: flex; gap: 6px; align-items: center; justify-content: space-between; background: var(--warn-soft); border-radius: 6px; padding: 5px 8px; margin-bottom: 4px; font-size: 12.5px; }
+  .cons-editor li button, .cons-editor .acts button { font-size: 12px; padding: 4px 8px; }
+  .cons-editor details { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; margin-bottom: 6px; font-size: 13px; }
+  .cons-editor summary { cursor: pointer; font-weight: 600; }
+  .cons-editor details label { display: inline-flex; gap: 4px; align-items: center; margin: 4px 10px 0 0; }
+  .cons-editor .acts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+  .cons-editor textarea { width: 100%; height: 90px; font-size: 11.5px; margin-top: 6px; }
   /* 첫 화면 (인사) */
   #splash { position: fixed; inset: 0; z-index: 3000; background: linear-gradient(160deg, #e8f0ff 0%, #ffffff 60%); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; cursor: pointer; padding: 24px; text-align: center; transition: opacity .45s ease, visibility .45s; }
   #splash.hide { opacity: 0; visibility: hidden; }
@@ -79,10 +103,25 @@
   @keyframes pop { from { transform: scale(.6); opacity: 0; } to { transform: scale(1); opacity: 1; } }
   @keyframes blink { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
   @media (prefers-reduced-motion: reduce) { #splash * { animation: none !important; } }
+  /* 평면도 크게 보기 버튼 */
+  .floorhead .zoomBtn { margin-left: auto; font-size: 12.5px; padding: 6px 10px; }
+  #floor.big svg { min-width: 1000px; }
+  /* 휴대폰 화면 (기본 사용 환경): 지도·평면도를 위에 고정, 입력·안내는 그 아래에서 스크롤 */
   @media (max-width: 760px) {
     .app { flex-direction: column; height: auto; min-height: 100vh; }
-    aside { width: 100%; border-right: 0; border-bottom: 1px solid var(--line); }
-    main { height: 75vh; }
+    main { order: -1; flex: none; height: 46vh; height: 46dvh; position: sticky; top: 0; z-index: 1000; border-bottom: 1px solid var(--line); box-shadow: 0 2px 8px rgba(0,0,0,.08); }
+    aside { width: 100%; border-right: 0; overflow: visible; padding-bottom: 40vh; }
+    #result { scroll-margin-top: calc(46vh + 8px); scroll-margin-top: calc(46dvh + 8px); }
+    h1 { font-size: 18px; }
+    .sub { margin-bottom: 10px; }
+    .demo { font-size: 12px; padding: 6px 9px; margin-bottom: 8px; }
+    .tabs { padding: 6px; }
+    .tabs button { min-height: 38px; padding: 8px 12px; }
+    #floor svg { min-width: 0; }
+    #floor.big svg { min-width: 900px; }
+    .legend { font-size: 11px; gap: 8px; padding: 4px 8px; }
+    .leaflet-touch .leaflet-bar a { width: 40px; height: 40px; line-height: 40px; font-size: 22px; }
+    ol.steps li { padding: 11px 8px; }
   }
 </style>
 </head>
@@ -122,7 +161,12 @@
 
     <div class="result" id="result" hidden></div>
 
-    <div class="tools">
+    <!-- 관리용 기능 (주소 끝에 ?admin 을 붙여야 보임) -->
+    <div class="tools admin">
+      <label><input type="checkbox" id="consMode"> 🚧 공사 구간 편집</label>
+      <div id="consEditor" class="cons-editor" hidden></div>
+    </div>
+    <div class="tools admin">
       <label><input type="checkbox" id="coordMode"> 좌표 확인 모드</label>
       <div>켜고 외부 지도를 누르면 그 지점의 좌표가 나와요. 실제 건물 위치를 알려줄 때 써 주세요.</div>
     </div>
@@ -154,6 +198,8 @@
 </div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.0.22/leaflet-maplibre-gl.js"></script>
 <script src="data.js"></script>
 <script src="app.js"></script>
 <script>
