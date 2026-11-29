@@ -257,12 +257,74 @@
   // ---------------- 외부 지도 (Leaflet) ----------------
   // 캠퍼스 밖으로 너무 멀리 나가지 않도록 범위 제한
   const campusBounds = L.latLngBounds(campus);
-  // rotate: 두 손가락으로 지도 돌리기 (leaflet-rotate, 컴퓨터는 Shift + 끌기).
-  // 플러그인 기본 나침반 버튼은 누를 때마다 상태가 3가지로 바뀌어 헷갈려서 끄고, 아래 northCtl을 씀
+  // rotate: 지도 돌리기 (leaflet-rotate는 "돌린 지도 그리기"에만 씀. 컴퓨터는 Shift + 끌기).
+  // 두 손가락 확대·회전은 플러그인 것이 손가락 사이가 아니라 화면 가운데를 기준으로 돌고 손을 뗄 때 튀어서,
+  // 아래 twoFinger에서 직접 처리. 플러그인 기본 나침반 버튼도 헷갈려서 끄고 northCtl을 씀
   const map = L.map('map', {
-    zoomControl: true, minZoom: 16, maxBounds: campusBounds.pad(0.6), maxBoundsViscosity: 0.8,
-    rotate: true, touchRotate: true, shiftKeyRotate: true, bearing: 0, rotateControl: false,
+    zoomControl: true, minZoom: 16, maxBounds: campusBounds.pad(0.6), maxBoundsViscosity: 0.8, zoomSnap: 0,
+    rotate: true, touchRotate: false, touchZoom: false, shiftKeyRotate: false, boxZoom: false, bearing: 0, rotateControl: false,
   }).setView(center, 18);
+  ['touchZoom', 'touchRotate', 'touchGestures', 'shiftKeyRotate', 'boxZoom'].forEach((h) => { if (map[h]) map[h].disable(); });
+  // 컴퓨터: Shift를 누른 채 지도를 좌우로 끌면 회전 (Leaflet 기본 "Shift + 끌기 = 사각형 확대"는 끔)
+  map.getContainer().addEventListener('mousedown', (ev) => {
+    if (!ev.shiftKey || ev.button !== 0) return;
+    ev.preventDefault(); ev.stopPropagation(); // Leaflet 끌기(이동)가 시작되지 않게
+    const x0 = ev.clientX, b0 = map.getBearing();
+    map.dragging.disable();
+    const mvH = (e) => map.setBearing(b0 + (e.clientX - x0) * 0.4);
+    const upH = () => { removeEventListener('mousemove', mvH); removeEventListener('mouseup', upH); map.dragging.enable(); };
+    addEventListener('mousemove', mvH); addEventListener('mouseup', upH);
+  }, true);
+  // 두 손가락: 처음 손가락 사이에 있던 지점이 계속 손가락 사이에 오도록 확대·회전 (회전은 15도 넘게 비틀어야 시작 → 확대만 하려다 돌아가지 않게)
+  (function twoFinger() {
+    const el = map.getContainer();
+    el.style.touchAction = 'none'; // 브라우저 자체 확대(페이지 확대) 막기
+    let g = null, last = null, raf = 0;
+    const info = (t) => {
+      const r = el.getBoundingClientRect(), a = t[0], b = t[1];
+      return {
+        mid: L.point((a.clientX + b.clientX) / 2 - r.left, (a.clientY + b.clientY) / 2 - r.top),
+        d: Math.max(Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY), 1),
+        ang: (Math.atan2(b.clientY - a.clientY, b.clientX - a.clientX) * 180) / Math.PI,
+      };
+    };
+    const apply = () => {
+      raf = 0;
+      if (!g || !last) return;
+      let da = last.ang - g.a0; da = ((da + 540) % 360) - 180;
+      if (!g.rot && Math.abs(da) > 15) { g.rot = true; g.a0 = last.ang; da = 0; } // 여기서부터 회전 시작 (튀지 않게 기준 다시 잡음)
+      const b = g.rot ? g.b0 + da : map.getBearing();
+      if (g.rot) map.setBearing(b);
+      const z = Math.max(map.getMinZoom(), Math.min(20, g.z0 + Math.log2(last.d / g.d0)));
+      // 처음 지점(anchor)이 손가락 사이(mid)에 오는 지도 가운데를 계산해서 한 번에 옮김 (휴대폰에서 덜 버벅이게)
+      // 화면에서 가운데→손가락 사이 거리(v)를 지도 회전만큼 되돌려 원래 지도 좌표로 바꿈
+      const v = last.mid.subtract(map.getSize().divideBy(2)), r = (-b * Math.PI) / 180;
+      const pa = map.project(g.anchor, z);
+      // 손가락이 닿아 있는 동안은 Leaflet 기본 두 손가락 확대와 같은 가벼운 이동(_move, 선은 늘려 보이기만)만 하고,
+      // 손을 떼면 한 번 제대로 다시 그림(finish). 매번 다시 그리면 휴대폰에서 버벅임
+      map._move(map.unproject(pa.subtract(L.point(v.x * Math.cos(r) - v.y * Math.sin(r), v.x * Math.sin(r) + v.y * Math.cos(r))), z), z, { pinch: true, round: false });
+    };
+    const finish = () => map._resetView(map.getCenter(), map.getZoom()); // 다시 그리기 + moveend/zoomend 알림
+    el.addEventListener('touchstart', (ev) => {
+      if (ev.touches.length !== 2) { g = null; return; }
+      ev.preventDefault();
+      map.stop(); map.dragging.disable(); // 한 손가락 끌기는 멈춤 (관성으로 날아가지 않게)
+      map._moveStart(true, false);
+      last = info(ev.touches);
+      g = { anchor: map.containerPointToLatLng(last.mid), d0: last.d, a0: last.ang, b0: map.getBearing(), z0: map.getZoom(), rot: false };
+    }, { passive: false });
+    el.addEventListener('touchmove', (ev) => {
+      if (!g || ev.touches.length !== 2) return;
+      ev.preventDefault();
+      last = info(ev.touches);
+      if (!raf) raf = requestAnimationFrame(apply);
+    }, { passive: false });
+    const end = (ev) => {
+      if (g && ev.touches.length < 2) { if (raf) { cancelAnimationFrame(raf); apply(); } g = null; finish(); }
+      if (ev.touches.length === 0 && !map.dragging.enabled()) map.dragging.enable();
+    };
+    el.addEventListener('touchend', end); el.addEventListener('touchcancel', end);
+  })();
   // 나침반 버튼: 지도가 돌아가 있을 때만 보임. 빨간 바늘이 북쪽, 누르면 북쪽이 다시 위로
   const northCtl = L.control({ position: 'topleft' });
   northCtl.onAdd = () => {
