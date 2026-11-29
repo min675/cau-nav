@@ -76,7 +76,7 @@ window.CAMPUS = (function () {
     const pre = `${bName(bid)}(${bid}관) ${L}층`;
     Object.entries(ns).forEach(([k, [x, y, name, kind = '']]) => {
       node(`${lv}:${k}`, {
-        level: lv, x, y, name: `${pre} ${name}`,
+        level: lv, x, y, name: `${pre} ${name}`, label: name, // label: 층 안 이름만 (영어로 바꿀 때 씀, i18n.js)
         kind: kind.includes('E') ? 'elevator' : kind.includes('S') ? 'stairs' : kind.includes('D') ? 'door' : '',
         place: kind.includes('P'),
       });
@@ -238,7 +238,7 @@ window.CAMPUS = (function () {
   edges.forEach((e) => { if (e.a === '303:3:S' && e.b === '303:2:S') { e.construction = true; e.note = '계단 보수 공사 (예시)'; } });
 
   // ---------------- 외부 (위치: OpenStreetMap 보행로) ----------------
-  const out = (id, lat, lng, name, place) => node(id, { level: 'out', lat, lng, name, place: !!place });
+  const out = (id, lat, lng, name, place) => node(id, { level: 'out', lat, lng, name, label: name, place: !!place });
   out('pond', 37.505530, 126.957250, '청룡연못', true);
   out('ja', 37.505557, 126.956926, '청룡연못 서쪽 길');
   out('jb', 37.505202, 126.956598, '계단 아래');

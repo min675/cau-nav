@@ -64,7 +64,11 @@
   ol.steps .t { font-size: 14px; }
   ol.steps .m { font-size: 12px; color: var(--muted); }
   .err { color: #b42318; font-size: 14px; }
-  /* 한 단계씩 안내 */
+  /* 언어 바꾸기 버튼 */
+  .titlebar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .titlebar h1 { margin-right: auto; }
+  .langBtn { font-size: 13px; padding: 6px 10px; border-radius: 999px; flex-shrink: 0; }
+  #splash .splashLang { position: absolute; top: 16px; right: 16px; background: #fff; }  /* 한 단계씩 안내 */
   .guideBtn { margin: 2px 0 12px; }
   .gv-top { display: flex; align-items: center; gap: 10px; font-size: 13px; }
   .gv-top b { font-size: 14px; }
@@ -189,55 +193,60 @@
 </head>
 <body>
 <!-- 첫 화면: puang.png 파일이 폴더에 있으면 그 그림이, 없으면 임시 그림(👋)이 나옵니다 -->
-<div id="splash" role="button" tabindex="0" aria-label="화면을 눌러 길찾기 시작">
-  <div class="bubble">안녕하세요! 어디로 가볼까요?</div>
+<div id="splash" role="button" tabindex="0" aria-label="화면을 눌러 길찾기 시작" data-i18n-aria="splashAria">
+  <!-- 언어 바꾸기 (첫 화면에서도 바로) -->
+  <button type="button" class="btn langBtn splashLang" data-i18n="langBtn" data-i18n-aria="langAria">🌐 English</button>
+  <div class="bubble" data-i18n="splashBubble">안녕하세요! 어디로 가볼까요?</div>
   <div class="mascot">
-    <img src="puang.png" alt="푸앙이" onerror="this.outerHTML='<span class=&quot;fallback&quot;>🙋</span>'">
+    <img src="puang.png" alt="푸앙이" data-i18n-alt="puangAlt" onerror="this.outerHTML='<span class=&quot;fallback&quot;>🙋</span>'">
   </div>
-  <h2>중앙대 길찾기</h2>
-  <div class="tap">화면을 눌러 시작하세요</div>
+  <h2 data-i18n="title">중앙대 길찾기</h2>
+  <div class="tap" data-i18n="splashTap">화면을 눌러 시작하세요</div>
 </div>
 <div class="app">
   <aside id="sheet">
     <!-- 휴대폰에서만 보이는 패널 손잡이: 끌어서 높이 조절, 화살표로 숨기기/펼치기 -->
     <div class="sheet-handle" id="sheetHandle">
-      <span class="sheet-title" id="sheetTitle">출발·도착 설정</span>
+      <span class="sheet-title" id="sheetTitle" data-i18n="sheetPlan">출발·도착 설정</span>
       <span class="grip"></span>
       <button type="button" id="sheetToggle" aria-label="패널 숨기기">▼</button>
     </div>
     <!-- 화면 1: 출발·도착 설정 -->
     <div id="planView">
-    <h1>중앙대 길찾기</h1>
-    <p class="sub">건물 안 엘리베이터까지 포함해 길을 찾습니다</p>
-    <div class="demo">⚠️ 프로토타입이에요. 건물 위치는 OpenStreetMap 기준이고, 출입구 위치와 시간은 <b>추정값</b>이에요. 🚧 공사 구간은 예시예요.</div>
+    <div class="titlebar">
+      <h1 data-i18n="title">중앙대 길찾기</h1>
+      <button type="button" class="btn langBtn" id="langBtn" data-i18n="langBtn" data-i18n-aria="langAria">🌐 English</button>
+    </div>
+    <p class="sub" data-i18n="sub">건물 안 엘리베이터까지 포함해 길을 찾습니다</p>
+    <div class="demo" data-i18n-html="demo">⚠️ 프로토타입이에요. 건물 위치는 OpenStreetMap 기준이고, 출입구 위치와 시간은 <b>추정값</b>이에요. 🚧 공사 구간은 예시예요.</div>
 
     <!-- 출발·도착: 검색 입력칸 (고른 값은 숨겨진 select#from/#to에 저장) -->
-    <label class="f" for="fromQ">출발</label>
+    <label class="f" for="fromQ" data-i18n="from">출발</label>
     <div class="row">
       <div class="combo">
-        <input id="fromQ" type="search" placeholder="출발지 검색 (예: 청룡연못)" autocomplete="off" enterkeyhint="search">
+        <input id="fromQ" type="search" placeholder="출발지 검색 (예: 청룡연못)" data-i18n-ph="fromPh" autocomplete="off" enterkeyhint="search">
         <div class="sug" id="fromSug" role="listbox" hidden></div>
       </div>
-      <button class="btn" id="gpsBtn" title="GPS로 현재 위치에서 출발">📍</button>
-      <button class="btn" id="photoBtn" title="사진으로 현재 위치 찾기">📷</button>
+      <button class="btn" id="gpsBtn" title="GPS로 현재 위치에서 출발" data-i18n-title="gpsBtn">📍</button>
+      <button class="btn" id="photoBtn" title="사진으로 현재 위치 찾기" data-i18n-title="photoBtn">📷</button>
     </div>
     <select id="from" hidden></select>
     <input type="file" id="photoInput" accept="image/*" capture="environment" hidden>
 
-    <label class="f" for="toQ">도착</label>
+    <label class="f" for="toQ" data-i18n="to">도착</label>
     <div class="row">
       <div class="combo">
-        <input id="toQ" type="search" placeholder="도착지 검색 (예: B413, 식당, 303관)" autocomplete="off" enterkeyhint="search">
+        <input id="toQ" type="search" placeholder="도착지 검색 (예: B413, 식당, 303관)" data-i18n-ph="toPh" autocomplete="off" enterkeyhint="search">
         <div class="sug" id="toSug" role="listbox" hidden></div>
       </div>
-      <button class="btn" id="swapBtn" title="출발·도착 바꾸기">⇅</button>
+      <button class="btn" id="swapBtn" title="출발·도착 바꾸기" data-i18n-title="swapBtn">⇅</button>
     </div>
     <select id="to" hidden></select>
 
-    <label class="f">지금 내 상태</label>
+    <label class="f" data-i18n="myState">지금 내 상태</label>
     <div class="profiles" id="profiles"></div>
 
-    <button class="btn primary" id="goBtn">경로 찾기</button>
+    <button class="btn primary" id="goBtn" data-i18n="go">경로 찾기</button>
 
     <!-- 관리용 기능 (주소 끝에 ?admin 을 붙여야 보임) -->
     <div class="tools admin">
@@ -253,7 +262,7 @@
     <!-- 화면 2: 경로 안내 (경로 찾기를 누르면 나옴) -->
     <div id="routeView" hidden>
       <div class="routebar">
-        <button type="button" class="btn backBtn" id="editBtn" aria-label="출발·도착 다시 설정">←</button>
+        <button type="button" class="btn backBtn" id="editBtn" aria-label="출발·도착 다시 설정" data-i18n-aria="editAria">←</button>
         <div class="rb-txt" id="routeText"></div>
       </div>
       <div class="chips" id="profileChips"></div>
@@ -262,11 +271,11 @@
 
     <!-- 화면 3: 한 단계씩 안내 (경로 안내 화면의 "한 단계씩 안내 시작"으로 들어옴) -->
     <div id="guideView" hidden>
-      <div class="gv-top"><b id="gvCount"></b><span id="gvLeft"></span><button type="button" class="btn" id="gvExit">✕ 끝내기</button></div>
+      <div class="gv-top"><b id="gvCount"></b><span id="gvLeft"></span><button type="button" class="btn" id="gvExit" data-i18n="gvExit">✕ 끝내기</button></div>
       <div class="gv-bar"><i id="gvBar"></i></div>
       <div class="gv-card" id="gvCard"><span class="gv-ic" id="gvIc"></span><div><div class="gv-t" id="gvT"></div><div class="gv-m" id="gvM"></div></div></div>
       <div class="gv-next" id="gvNextTxt"></div>
-      <div class="gv-nav"><button type="button" class="btn" id="gvPrev">◀ 이전</button><button type="button" class="btn primary" id="gvNext">다음 ▶</button></div>
+      <div class="gv-nav"><button type="button" class="btn" id="gvPrev" data-i18n="gvPrevBtn">◀ 이전</button><button type="button" class="btn primary" id="gvNext">다음 ▶</button></div>
     </div>
   </aside>
 
@@ -277,10 +286,10 @@
       <div id="floor"></div>
       <div id="toast" role="status" aria-live="polite"></div>
       <div class="legend">
-        <span><i style="border-color:var(--route)"></i>추천 경로</span>
-        <span><i style="border-color:#8b95a7;border-top-style:dashed"></i>계단</span>
-        <span><i style="border-color:#b07a3b"></i>급경사</span>
-        <span><i style="border-color:var(--warn);border-top-style:dashed"></i>🚧 공사중</span>
+        <span><i style="border-color:var(--route)"></i><span data-i18n="legendRoute">추천 경로</span></span>
+        <span><i style="border-color:#8b95a7;border-top-style:dashed"></i><span data-i18n="legendStairs">계단</span></span>
+        <span><i style="border-color:#b07a3b"></i><span data-i18n="legendSlope">급경사</span></span>
+        <span><i style="border-color:var(--warn);border-top-style:dashed"></i><span data-i18n="legendCons">🚧 공사중</span></span>
       </div>
     </div>
   </main>
@@ -288,11 +297,11 @@
 
 <div class="modal" id="photoModal">
   <div class="box">
-    <b>사진으로 위치 찾기</b>
-    <img id="photoPreview" alt="찍은 사진">
-    <div class="sub">사진 인식 기능은 다음 단계에서 연결할 예정이에요. 지금은 아래에서 현재 위치를 골라 주세요.</div>
+    <b data-i18n="photoTitle">사진으로 위치 찾기</b>
+    <img id="photoPreview" alt="찍은 사진" data-i18n-alt="photoAlt">
+    <div class="sub" data-i18n="photoSub">사진 인식 기능은 다음 단계에서 연결할 예정이에요. 지금은 아래에서 현재 위치를 골라 주세요.</div>
     <div id="photoPicks"></div>
-    <button class="btn pick" id="photoClose">닫기</button>
+    <button class="btn pick" id="photoClose" data-i18n="close">닫기</button>
   </div>
 </div>
 
@@ -302,13 +311,14 @@
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <script src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.0.22/leaflet-maplibre-gl.js"></script>
 <!-- ?v= 버전: 파일을 고치면 숫자를 바꿔서, 휴대폰 브라우저가 예전 파일을 쓰지 않게 함 -->
-<script src="data.js?v=20261129n"></script>
-<script src="app.js?v=20261129n"></script>
+<script src="data.js?v=20261130a"></script>
+<script src="i18n.js?v=20261130a"></script>
+<script src="app.js?v=20261130a"></script>
 <script>
   (function () {
     const s = document.getElementById('splash');
     const close = () => s.classList.add('hide');
-    s.addEventListener('click', close);
+    s.addEventListener('click', (e) => { if (!e.target.closest('.langBtn')) close(); }); // 언어 버튼은 첫 화면을 닫지 않음
     s.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') close(); });
     s.focus();
   })();

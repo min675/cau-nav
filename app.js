@@ -1,6 +1,25 @@
 (function () {
   const { campus, buildings, others = [], othersNo = {}, nodes, edges, floors, center } = window.CAMPUS;
+  // 언어: t(키) = 화면 글자, tr(한국어 이름) = 데이터 이름 번역 (i18n.js). i18n.js가 없으면 한국어 그대로
+  const I18N = window.I18N || { lang: 'ko', t: (k) => k, tr: (s) => s, setLang() {}, applyStatic() {} };
+  const t = (...a) => I18N.t(...a), tr = (s) => I18N.tr(s);
+  // 건물·장소 이름을 지금 언어로 바꿔 넣음 (nameKo에 원래 한국어 보관). 그래서 나머지 코드는 .name을 그대로 씀
+  buildings.forEach((b) => { b.nameKo = b.nameKo || b.name; });
+  const floorLabel = (L) => t('floor', L);
+  function applyLangNames() {
+    buildings.forEach((b) => { b.name = tr(b.nameKo); });
+    Object.values(nodes).forEach((n) => {
+      if (n.nameKo == null) n.nameKo = n.name;
+      if (n.id === 'gps') { n.name = t('gpsName'); return; }
+      if (I18N.lang === 'ko' || n.label == null) { n.name = n.nameKo; return; }
+      if (n.level === 'out') { n.name = tr(n.label); return; }
+      const [bid, L] = n.level.split(':');
+      n.name = `${placePrefix(bid, L)} ${tr(n.label)}`;
+    });
+  }
   const bName = (id) => buildings.find((b) => b.id === id).name;
+  const placePrefix = (bid, L) => t('placePrefix', bName(bid), bid, L); // "법학관(303관) B1층" / "Law Building (303) B1"
+  applyLangNames();
   const $ = (id) => document.getElementById(id);
   // 관리용 기능(공사 구간 편집, 좌표 확인)은 주소 끝에 ?admin 이 있을 때만 보임
   if (/[?&]admin\b/.test(location.search)) document.body.classList.add('admin');
@@ -9,19 +28,24 @@
   // ---------------- 사용자 상태별 경로 규칙 ----------------
   // cost 함수가 Infinity를 돌려주면 그 길은 쓰지 않습니다.
   const PROFILES = {
-    shortest: { label: '최단 경로', desc: '가장 빨리 도착', cost: (e) => e.time },
-    nostairs: { label: '계단 불가', desc: '휠체어·유모차·짐', cost: (e) => (e.type === 'stairs' ? Infinity : e.time * (e.steep ? 1.5 : 1)) },
-    easy: { label: '쉬운 경로', desc: '계단·오르막 최소화', cost: (e) => e.time * (e.type === 'stairs' ? 4 : e.steep ? 2.5 : 1) + (e.type === 'elevator' ? 15 : 0) },
-    rain: { label: '비 오는 날', desc: '실외 구간 최소화', cost: (e) => e.time * (e.outdoor ? 3 : 1) },
+    shortest: { cost: (e) => e.time },
+    nostairs: { cost: (e) => (e.type === 'stairs' ? Infinity : e.time * (e.steep ? 1.5 : 1)) },
+    easy: { cost: (e) => e.time * (e.type === 'stairs' ? 4 : e.steep ? 2.5 : 1) + (e.type === 'elevator' ? 15 : 0) },
+    rain: { cost: (e) => e.time * (e.outdoor ? 3 : 1) },
   };
+  // 이름·설명은 언어에 따라 (i18n.js의 p_키, pd_키)
+  Object.entries(PROFILES).forEach(([k, p]) => {
+    Object.defineProperty(p, 'label', { get: () => t('p_' + k) });
+    Object.defineProperty(p, 'desc', { get: () => t('pd_' + k) });
+  });
   let profile = 'shortest';
   const BCOLOR = { '203': '#3e8ef7', '303': '#3e8ef7', '310': '#3e8ef7' }; // 경로 건물 색 (지도·단면도): 모두 파랑으로 통일
 
   // ---------------- 층 이름 ----------------
   const levelLabel = (lv) => {
-    if (lv === 'out') return '외부';
+    if (lv === 'out') return t('outdoors');
     const [b, L] = lv.split(':');
-    return `${b}관 ${L}층`;
+    return t('levelLabel', b, L);
   };
   const allLevels = ['out'];
   buildings.forEach((b) => b.levels.forEach((L) => allLevels.push(`${b.id}:${L}`)));
@@ -56,7 +80,8 @@
   }
 
   // ---------------- 경로를 안내 문장으로 ----------------
-  const fmt = (s) => (s < 60 ? `${Math.max(1, Math.round(s))}초` : `${Math.round(s / 60)}분`);
+  const fmt = (s) => (s < 60 ? t('sec', Math.max(1, Math.round(s))) : t('min', Math.round(s / 60)));
+  const about = (s) => t('about', fmt(s));
   function buildSteps(route) {
     const steps = [];
     const { path, edges: es } = route;
@@ -66,25 +91,25 @@
       if (e.type === 'elevator' || (e.type === 'stairs' && A.level !== 'out')) {
         let j = i; while (j + 1 < es.length && es[j + 1].type === e.type) j++;
         const B = nodes[path[j + 1]];
-        const t = es.slice(i, j + 1).reduce((s, x) => s + x.time, 0);
-        const how = e.type === 'elevator' ? '엘리베이터로' : '계단으로';
-        steps.push({ i0: i, hint: e.type === 'elevator' ? '평면도의 🛗 표시가 엘리베이터예요' : '평면도의 🪜 표시가 계단이에요', icon: e.type === 'elevator' ? '🛗' : '🪜', text: `${how} ${levelLabel(A.level).split(' ')[1]} → ${levelLabel(B.level).split(' ')[1]}`, meta: `${levelLabel(B.level)} · 약 ${fmt(t)}`, level: B.level, nodes: path.slice(i, j + 2) });
+        const dt = es.slice(i, j + 1).reduce((s, x) => s + x.time, 0);
+        const fa = floorLabel(A.level.split(':')[1]), fb = floorLabel(B.level.split(':')[1]);
+        steps.push({ i0: i, hint: t(e.type === 'elevator' ? 'hintEv' : 'hintSt'), icon: e.type === 'elevator' ? '🛗' : '🪜', text: t(e.type === 'elevator' ? 'byElevator' : 'byStairs', fa, fb), meta: `${levelLabel(B.level)} · ${about(dt)}`, level: B.level, nodes: path.slice(i, j + 2) });
         i = j + 1;
       } else if (e.type === 'door') {
         const B = nodes[path[i + 1]];
         const goingIn = B.level !== 'out';
         const doorNode = goingIn ? B : A;
-        steps.push({ i0: i, hint: '🚪 표시가 출입구예요',icon: '🚪', text: goingIn ? `${doorNode.name}로 들어가기` : `${doorNode.name}로 나가기`, meta: '', level: B.level, nodes: [path[i], path[i + 1]] });
+        steps.push({ i0: i, hint: t('hintDoor'), icon: '🚪', text: t(goingIn ? 'enter' : 'exit', doorNode.name), meta: '', level: B.level, nodes: [path[i], path[i + 1]] });
         i++;
       } else {
         let j = i;
         while (j + 1 < es.length && !['elevator', 'door'].includes(es[j + 1].type) && !(es[j + 1].type === 'stairs' && nodes[path[j + 1]].level !== 'out')) j++;
         const seg = es.slice(i, j + 1), B = nodes[path[j + 1]];
-        const t = seg.reduce((s, x) => s + x.time, 0);
+        const dt = seg.reduce((s, x) => s + x.time, 0);
         const notes = [];
-        if (seg.some((x) => x.type === 'stairs')) notes.push('계단 포함');
-        if (seg.some((x) => x.steep)) notes.push('오르막 포함');
-        steps.push({ i0: i, hint: A.level === 'out' ? '지도의 굵은 파란 선을 따라가세요' : '평면도의 파란 선을 따라가세요', icon: A.level === 'out' ? '🚶' : '➡️', text: `${B.name}까지 이동`, meta: `${levelLabel(A.level)} · 약 ${fmt(t)}${notes.length ? ' · ' + notes.join(', ') : ''}`, level: A.level, nodes: path.slice(i, j + 2) });
+        if (seg.some((x) => x.type === 'stairs')) notes.push(t('hasStairs'));
+        if (seg.some((x) => x.steep)) notes.push(t('hasSlope'));
+        steps.push({ i0: i, hint: t(A.level === 'out' ? 'hintOut' : 'hintIn'), icon: A.level === 'out' ? '🚶' : '➡️', text: t('walkTo', B.name), meta: `${levelLabel(A.level)} · ${about(dt)}${notes.length ? ' · ' + notes.join(', ') : ''}`, level: A.level, nodes: path.slice(i, j + 2) });
         i = j + 1;
       }
     }
@@ -95,8 +120,9 @@
   const places = Object.values(nodes).filter((n) => n.place);
   function fillSelect(sel, defId) {
     const groups = {};
-    places.forEach((n) => { const id = n.level.split(':')[0]; const g = n.level === 'out' ? '외부' : `${bName(id)} (${id}관)`; (groups[g] = groups[g] || []).push(n); });
-    sel.innerHTML = Object.entries(groups).map(([g, ns]) => `<optgroup label="${g}">${ns.map((n) => `<option value="${n.id}">${n.name}</option>`).join('')}</optgroup>`).join('');
+    places.forEach((n) => { const id = n.level.split(':')[0]; const g = n.level === 'out' ? t('outdoors') : t('groupBuilding', bName(id), id); (groups[g] = groups[g] || []).push(n); });
+    const gps = sel.querySelector('option[value="gps"]') ? `<option value="gps">📍 ${t('gpsName')}</option>` : ''; // GPS가 켜져 있으면 유지
+    sel.innerHTML = gps + Object.entries(groups).map(([g, ns]) => `<optgroup label="${g}">${ns.map((n) => `<option value="${n.id}">${n.name}</option>`).join('')}</optgroup>`).join('');
     sel.value = defId;
   }
   fillSelect($('from'), 'pond');
@@ -108,7 +134,11 @@
   const CHO = 'ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ';
   const cho = (s) => [...s].map((c) => { const k = c.charCodeAt(0) - 0xac00; return k >= 0 && k < 11172 ? CHO[Math.floor(k / 588)] : c; }).join('');
   const norm = (s) => String(s).toLowerCase().replace(/[\s()]/g, '');
-  const ALIAS = { 학식: '식당', 밥: '식당', 밥집: '식당', 카페: '카페', 커피: '카페', 편의점: '편의시설', 우체국: '우편', 공연장: '공연', 연못: '청룡연못', 도서관: '도서관' };
+  const ALIAS = {
+    학식: '식당', 밥: '식당', 밥집: '식당', 카페: '카페', 커피: '카페', 편의점: '편의시설', 우체국: '우편', 공연장: '공연', 연못: '청룡연못', 도서관: '도서관',
+    // 영어로 찾을 때
+    food: 'cafeteria', lunch: 'cafeteria', restaurant: 'cafeteria', canteen: 'cafeteria', coffee: 'cafe', mail: 'post', pond: 'cheongnyong', theater: 'theater', parking: 'parking',
+  };
   const placeIds = () => [...$('from').options].map((o) => o.value); // GPS가 켜지면 'gps'도 포함됨
   function searchPlaces(q) {
     let k = norm(q);
@@ -117,20 +147,22 @@
     if (!k) return ids.map((id) => ({ id, s: 0 }));
     const onlyCho = /^[ㄱ-ㅎ]+$/.test(k);
     return ids.map((id) => {
-      const n = norm(nodes[id].name);
-      if (n.startsWith(k)) return { id, s: 0 };
-      if (n.includes(k)) return { id, s: 1 };
-      if (onlyCho && cho(n).includes(k)) return { id, s: 2 };
+      // 지금 언어 이름과 한국어 이름 둘 다에서 찾음 (영어 화면에서 "법학관", 한국어 화면에서 "law"도 찾아짐)
+      const n = norm(nodes[id].name), ko = norm(nodes[id].nameKo || nodes[id].name);
+      const en = I18N.lang === 'ko' && nodes[id].label != null ? norm(I18N.TERMS ? (I18N.TERMS[nodes[id].label] || '') : '') : '';
+      if (n.startsWith(k) || ko.startsWith(k)) return { id, s: 0 };
+      if (n.includes(k) || ko.includes(k) || (en && en.includes(k))) return { id, s: 1 };
+      if (onlyCho && cho(ko).includes(k)) return { id, s: 2 };
       return null;
     }).filter(Boolean).sort((a, b) => a.s - b.s);
   }
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const groupOf = (id) => (nodes[id].level === 'out' ? '바깥' : `${bName(nodes[id].level.split(':')[0])} · ${nodes[id].level.split(':')[1]}층`);
+  const groupOf = (id) => (nodes[id].level === 'out' ? t('outside') : t('sugGroup', bName(nodes[id].level.split(':')[0]), nodes[id].level.split(':')[1]));
   // 이름 표시: 앞의 "법학관(303관) B1층" 부분은 작은 글씨로 따로 보여 주고, 찾은 글자는 노란색
   function sugLabel(id, q) {
     const full = nodes[id].name, lv = nodes[id].level;
     let main = full;
-    if (lv !== 'out') { const pre = `${bName(lv.split(':')[0])}(${lv.split(':')[0]}관) ${lv.split(':')[1]}층 `; if (full.startsWith(pre)) main = full.slice(pre.length); }
+    if (lv !== 'out') { const pre = placePrefix(lv.split(':')[0], lv.split(':')[1]) + ' '; if (full.startsWith(pre)) main = full.slice(pre.length); }
     let html = esc(main);
     const k = q.trim();
     if (k) { const i = main.toLowerCase().indexOf(k.toLowerCase()); if (i >= 0) html = esc(main.slice(0, i)) + '<mark>' + esc(main.slice(i, i + k.length)) + '</mark>' + esc(main.slice(i + k.length)); }
@@ -147,7 +179,7 @@
     const render = () => {
       list = searchPlaces(inp.value).slice(0, 30).map((r) => r.id);
       box.innerHTML = list.length ? list.map((id, i) => `<button type="button" role="option" data-id="${id}" class="${i === act ? 'act' : ''}">${sugLabel(id, inp.value)}</button>`).join('')
-        : '<div class="none">찾는 장소가 없어요. 건물 이름·층·방 번호로 찾아보세요.</div>';
+        : `<div class="none">${t('noPlace')}</div>`;
       box.hidden = false;
     };
     // 목록 높이를 "입력칸 아래 ~ 키보드 위" 보이는 공간에 맞춤 (휴대폰 키보드가 목록을 가리지 않게)
@@ -227,12 +259,14 @@
   $('profileChips').onclick = pickProfile;
   renderProfiles();
 
-  // 화면 전환: 'plan' = 출발·도착 설정, 'route' = 경로 안내
+  // 화면 전환: 'plan' = 출발·도착 설정, 'route' = 경로 안내, 'guide' = 한 단계씩 안내
+  let curView = 'plan';
   function showView(v) {
     $('planView').hidden = v !== 'plan';
     $('routeView').hidden = v !== 'route';
     $('guideView').hidden = v !== 'guide';
-    $('sheetTitle').textContent = { plan: '출발·도착 설정', route: '경로 안내', guide: '한 단계씩 안내' }[v];
+    curView = v;
+    $('sheetTitle').textContent = t({ plan: 'sheetPlan', route: 'sheetRoute', guide: 'sheetGuide' }[v]);
     document.body.classList.toggle('guiding', v === 'guide');
     $('sheet').scrollTop = 0;
   }
@@ -329,7 +363,7 @@
   const northCtl = L.control({ position: 'topleft' });
   northCtl.onAdd = () => {
     const d = L.DomUtil.create('div', 'leaflet-bar north-ctl');
-    d.innerHTML = '<a href="#" role="button" title="북쪽을 위로" aria-label="북쪽을 위로"><svg viewBox="0 0 24 24" width="24" height="24"><path d="M12 2l5 10H7z" fill="#d92d20"/><path d="M12 22l5-10H7z" fill="#98a2b3"/></svg></a>';
+    d.innerHTML = `<a href="#" role="button" title="${t('northUp')}" aria-label="${t('northUp')}" data-i18n-title="northUp" data-i18n-aria="northUp"><svg viewBox="0 0 24 24" width="24" height="24"><path d="M12 2l5 10H7z" fill="#d92d20"/><path d="M12 22l5-10H7z" fill="#98a2b3"/></svg></a>`;
     L.DomEvent.disableClickPropagation(d);
     d.querySelector('a').onclick = (ev) => { ev.preventDefault(); map.setBearing(0); };
     return d;
@@ -351,13 +385,21 @@
   const osmFallback = () => L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
     maxZoom: 19, attribution: '&copy; OpenStreetMap contributors',
   }).addTo(map);
+  // 배경 지도 글자: 한국어면 name:ko, 영어면 name:en (없으면 원래 이름)
+  const labelExpr = () => (I18N.lang === 'en' ? ['coalesce', ['get', 'name:en'], ['get', 'name_en'], ['get', 'name']] : ['coalesce', ['get', 'name:ko'], ['get', 'name']]);
+  let glLayer = null; // 배경 지도 레이어 (언어를 바꾸면 글자를 다시 설정)
+  function relabelBaseMap() {
+    const g = glLayer && glLayer.getMaplibreMap && glLayer.getMaplibreMap();
+    if (!g || !g.getStyle()) return;
+    g.getStyle().layers.forEach((l) => { if (l.layout && l.layout['text-field']) g.setLayoutProperty(l.id, 'text-field', labelExpr()); });
+  }
   function softStyle(style) {
     const DROP = ['natural_earth', 'building-3d', 'poi_r20', 'poi_r7', 'poi_r1', 'road_one_way_arrow', 'road_one_way_arrow_opposite'];
     style.layers = style.layers.filter((l) => !DROP.includes(l.id));
     const paint = (l, k, v) => { l.paint = l.paint || {}; l.paint[k] = v; };
     style.layers.forEach((l) => {
       const id = l.id;
-      if (l.layout && l.layout['text-field']) l.layout['text-field'] = ['coalesce', ['get', 'name:ko'], ['get', 'name']]; // 한글 이름
+      if (l.layout && l.layout['text-field']) l.layout['text-field'] = labelExpr(); // 지금 언어 이름 (한국어 / 영어)
       if (l.type === 'symbol') { paint(l, 'text-color', '#5f6672'); paint(l, 'text-halo-color', '#ffffff'); paint(l, 'text-halo-width', 1.6); }
       if (id === 'background') paint(l, 'background-color', '#f4f4f1');
       else if (/^(park|landcover_grass|landcover_wood|landuse_pitch)$/.test(id)) { paint(l, 'fill-color', '#d5ecc8'); paint(l, 'fill-opacity', 1); }
@@ -439,6 +481,7 @@
         pixelRatio: Math.min(window.devicePixelRatio || 1, 2), // 고해상도 휴대폰에서도 2배까지만
         attribution: '<a href="https://openfreemap.org" target="_blank">OpenFreeMap</a> &copy; <a href="https://www.openmaptiles.org/" target="_blank">OpenMapTiles</a> &copy; OpenStreetMap contributors',
       }).addTo(map))
+      .then((layer) => { glLayer = layer; })
       .catch(osmFallback);
   } else osmFallback();
   // 중앙대 강조: 캠퍼스 바깥은 흐리게 덮고, 캠퍼스 경계는 진하게
@@ -450,7 +493,7 @@
   const campusTag = L.control({ position: 'topright' });
   campusTag.onAdd = () => {
     const d = L.DomUtil.create('div');
-    d.innerHTML = '<div style="background:#1f5bd8;color:#fff;font-size:12.5px;font-weight:700;padding:4px 10px;border-radius:13px;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,.3)">중앙대학교 서울캠퍼스</div>';
+    d.innerHTML = `<div style="background:#1f5bd8;color:#fff;font-size:12.5px;font-weight:700;padding:4px 10px;border-radius:13px;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,.3)" data-i18n="campus">${t('campus')}</div>`;
     return d;
   };
   campusTag.addTo(map);
@@ -500,8 +543,10 @@
   others.forEach(([name, n, ring, holes]) => blocks.push({
     ring, holes, n: n || 4, col: GRAY, roofK: 0.55,
     done: (roof) => {
-      const guess = name.endsWith(' (추정)'), base = name.replace(' (추정)', '');
-      const label = othersNo[name] ? `${base} (${othersNo[name]}관${guess ? ', 추정' : ''})` : name;
+      const guess = name.endsWith(' (추정)'), base = tr(name.replace(' (추정)', '')), no = othersNo[name];
+      // "본관 (201관)" / "Main Building (201)", 추정이면 "체육관 (305관, 추정)" / "Gymnasium (305, est.)"
+      let label = no ? t('groupBuilding', base, no) : base;
+      if (guess) label = no ? label.replace(/\)$/, `, ${t('estimated')})`) : `${label} (${t('estimated')})`;
       if (name) roof.bindTooltip(label, { permanent: true, direction: 'center', className: 'bname' });
     },
   }));
@@ -511,7 +556,7 @@
     ring: b.outline, holes: [], n: b.levels.length, col: BCOLOR[b.id] || '#5b6478', roofK: 0.45,
     done: (poly) => {
       mainRoof[b.id] = poly;
-      poly.bindTooltip(`${b.name} (${b.id}관)`, { permanent: true, direction: 'center', className: 'bmain' });
+      poly.bindTooltip(t('groupBuilding', b.name, b.id), { permanent: true, direction: 'center', className: 'bmain' });
       poly.on('click', () => { if (!$('coordMode').checked && !$('consMode').checked) show(`${b.id}:${b.levels[0]}`); });
     },
   }));
@@ -566,7 +611,7 @@
       if (e.construction) {
         L.marker([(A.lat + B.lat) / 2, (A.lng + B.lng) / 2], {
           icon: L.divIcon({ html: '<div style="font-size:20px">🚧</div>', className: '', iconSize: [24, 24], iconAnchor: [12, 12] }),
-        }).bindTooltip('공사중: ' + (e.note || '')).addTo(baseLayer);
+        }).bindTooltip(t('consTip', tr(e.note || ''))).addTo(baseLayer);
       }
       if (editing) {
         const hit = L.polyline(ll, { pane: 'hit', color: '#e8770e', opacity: 0.12, weight: 22 }).addTo(hitLayer);
@@ -602,8 +647,8 @@
     const here = guideHere();
     if (here && here.level === 'out') L.marker([here.lat, here.lng], { icon: L.divIcon({ className: '', iconSize: [22, 22], iconAnchor: [11, 11], html: '<div class="here-dot"></div>' }), zIndexOffset: 1000 }).addTo(routeLayer);
     const S = nodes[route.path[0]], E = nodes[route.path[route.path.length - 1]];
-    if (S.level === 'out') L.marker([S.lat, S.lng], { icon: pin('출발', '#12b76a') }).addTo(routeLayer);
-    if (E.level === 'out') L.marker([E.lat, E.lng], { icon: pin('도착', '#d92d20') }).addTo(routeLayer);
+    if (S.level === 'out') L.marker([S.lat, S.lng], { icon: pin(t('start'), '#12b76a') }).addTo(routeLayer);
+    if (E.level === 'out') L.marker([E.lat, E.lng], { icon: pin(t('end'), '#d92d20') }).addTo(routeLayer);
     // 출입구 아이콘은 drawBase에서 항상 그림
   }
   function pin(text, color) {
@@ -642,7 +687,7 @@
     };
     let s = `<svg viewBox="${vx} ${vy} ${vw} ${vh}" xmlns="http://www.w3.org/2000/svg">`;
     f.shapes.forEach((sh) => {
-      if (sh.t) { s += textLines(sh.t[0], sh.t[1], sh.l, fs, 'var(--warn)'); return; }
+      if (sh.t) { s += textLines(sh.t[0], sh.t[1], tr(sh.l), fs, 'var(--warn)'); return; }
       const fill = KIND_FILL[sh.k] || KIND_FILL.room;
       const sw = (sh.k === 'outline' ? 4 : 1.6) * k;
       let cx, cy;
@@ -655,17 +700,17 @@
         cx = sh.p.reduce((a, q) => a + q[0], 0) / sh.p.length;
         cy = sh.p.reduce((a, q) => a + q[1], 0) / sh.p.length;
       }
-      const label = sh.l || KIND_ICON[sh.k] || '';
+      const label = tr(sh.l) || KIND_ICON[sh.k] || ''; // 방 이름은 지금 언어로
       if (label && sh.k !== 'outline') s += textLines(cx, cy, label, !sh.l && KIND_ICON[sh.k] ? fs * 1.4 : fs, sh.k === 'gray' ? '#5b6478' : 'var(--muted)');
     });
     // 공사중인 계단
     const sNode = nodes[lv + ':S'];
     const blocked = edges.find((e) => e.construction && (e.a === sNode.id || e.b === sNode.id));
-    if (blocked) s += textLines(sNode.x, sNode.y - fs * 2.5, '🚧 공사중: ' + blocked.note, fs, 'var(--warn)', 700);
+    if (blocked) s += textLines(sNode.x, sNode.y - fs * 2.5, t('fpConstruction', tr(blocked.note)), fs, 'var(--warn)', 700);
     // 점검중인 엘리베이터
     const eNode = nodes[lv + ':E'];
     const evOff = edges.find((e) => e.construction && e.type === 'elevator' && (e.a === eNode.id || e.b === eNode.id));
-    if (evOff) s += textLines(eNode.x, eNode.y + fs * 2.5, '🚧 ' + evOff.note, fs, 'var(--warn)', 700);
+    if (evOff) s += textLines(eNode.x, eNode.y + fs * 2.5, '🚧 ' + tr(evOff.note), fs, 'var(--warn)', 700);
     // 출입구
     Object.values(nodes).filter((n) => n.level === lv && n.kind === 'door').forEach((n) => { s += textLines(n.x, n.y, '🚪', fs * 2); });
     // 경로
@@ -681,27 +726,27 @@
         }
       }
       const here = guideHere();
-      if (here && here.level === lv) s += `<circle cx="${here.x}" cy="${here.y}" r="${r * 1.7}" fill="none" stroke="#f79009" stroke-width="${sw / 1.5}"/>` + textLines(here.x, here.y + r * 4.2, '지금 여기', fs * 1.2, '#b54708', 700);
+      if (here && here.level === lv) s += `<circle cx="${here.x}" cy="${here.y}" r="${r * 1.7}" fill="none" stroke="#f79009" stroke-width="${sw / 1.5}"/>` + textLines(here.x, here.y + r * 4.2, t('fpHere'), fs * 1.2, '#b54708', 700);
       // 층 이동 지점
       route.edges.forEach((e, i) => {
         const A = nodes[route.path[i]], B = nodes[route.path[i + 1]];
         if ((e.type === 'elevator' || e.type === 'stairs') && (A.level === lv) !== (B.level === lv)) {
           const leaving = A.level === lv;
           const here = leaving ? A : B, other = leaving ? B : A;
-          const fl = levelLabel(other.level).split(' ')[1];
+          const fl = floorLabel(other.level.split(':')[1]);
           s += `<circle cx="${here.x}" cy="${here.y}" r="${r}" fill="var(--route)" stroke="#fff" stroke-width="${sw / 3}"/>`;
-          s += textLines(here.x, here.y - r * 2.2, leaving ? `${e.type === 'elevator' ? '🛗' : '🪜'} ${fl}으로` : `${fl}에서 도착`, fs * 1.3, 'var(--route)', 700);
+          s += textLines(here.x, here.y - r * 2.2, leaving ? `${e.type === 'elevator' ? '🛗' : '🪜'} ${t('fpTo', fl)}` : t('fpFrom', fl), fs * 1.3, 'var(--route)', 700);
         }
       });
       const S = nodes[route.path[0]], E = nodes[route.path[route.path.length - 1]];
-      if (S.level === lv) s += `<circle cx="${S.x}" cy="${S.y}" r="${r}" fill="#12b76a" stroke="#fff" stroke-width="${sw / 3}"/>` + textLines(S.x, S.y + r * 2.4, '출발', fs * 1.3, '#12b76a', 700);
-      if (E.level === lv) s += `<circle cx="${E.x}" cy="${E.y}" r="${r}" fill="#d92d20" stroke="#fff" stroke-width="${sw / 3}"/>` + textLines(E.x, E.y + r * 2.4, '도착', fs * 1.3, '#d92d20', 700);
+      if (S.level === lv) s += `<circle cx="${S.x}" cy="${S.y}" r="${r}" fill="#12b76a" stroke="#fff" stroke-width="${sw / 3}"/>` + textLines(S.x, S.y + r * 2.4, t('start'), fs * 1.3, '#12b76a', 700);
+      if (E.level === lv) s += `<circle cx="${E.x}" cy="${E.y}" r="${r}" fill="#d92d20" stroke="#fff" stroke-width="${sw / 3}"/>` + textLines(E.x, E.y + r * 2.4, t('end'), fs * 1.3, '#d92d20', 700);
     }
     s += '</svg>';
-    const head = `<div class="floorhead"><b>${bName(bid)} (${bid}관) · ${L}층</b>` +
-      (f.plain ? '<span class="tag warn">평면도 사진 필요</span>' : '<span class="tag">안내도 사진을 단순화한 그림</span>') +
-      (f.photo && photoOk[f.photo] ? `<a href="${f.photo}" target="_blank">원본 사진 보기</a>` : '') +
-      `<button class="btn zoomBtn" type="button">${$('floor').classList.contains('big') ? '🔍 화면에 맞추기' : '🔍 크게 보기'}</button></div>`;
+    const head = `<div class="floorhead"><b>${t('groupBuilding', bName(bid), bid)} · ${floorLabel(L)}</b>` +
+      (f.plain ? `<span class="tag warn">${t('fpNeedPhoto')}</span>` : `<span class="tag">${t('fpSimplified')}</span>`) +
+      (f.photo && photoOk[f.photo] ? `<a href="${f.photo}" target="_blank">${t('fpOriginal')}</a>` : '') +
+      `<button class="btn zoomBtn" type="button">${$('floor').classList.contains('big') ? t('fpFit') : t('fpZoom')}</button></div>`;
     if (f.photo) probePhoto(f.photo);
     $('floor').innerHTML = head + s;
   }
@@ -722,8 +767,8 @@
     if (isOut) { map.invalidateSize(); drawRouteOnMap(); } else drawFloor(lv);
     renderTabs();
     // 고른 층 탭을 탭 줄 가운데로 (페이지 전체는 움직이지 않게 탭 줄만 옆으로 스크롤)
-    const t = $('tabs').querySelector('button.on');
-    if (t) $('tabs').scrollTo({ left: t.offsetLeft - ($('tabs').clientWidth - t.offsetWidth) / 2, behavior: 'smooth' });
+    const tb = $('tabs').querySelector('button.on');
+    if (tb) $('tabs').scrollTo({ left: tb.offsetLeft - ($('tabs').clientWidth - tb.offsetWidth) / 2, behavior: 'smooth' });
   }
 
   // ---------------- 경로 단면도 (옆에서 본 모습) ----------------
@@ -736,13 +781,13 @@
   };
   function profileSVG(route) {
     const W = 328, H = 168, pl = 10, pr = 10, pt = 30, pb = 34;
-    const pts = []; let t = 0;
-    route.path.forEach((id, i) => { if (i) t += route.edges[i - 1].time; pts.push({ n: nodes[id], t, a: altOf(nodes[id]) }); });
-    const T = t || 1;
+    const pts = []; let tm = 0;
+    route.path.forEach((id, i) => { if (i) tm += route.edges[i - 1].time; pts.push({ n: nodes[id], t: tm, a: altOf(nodes[id]) }); });
+    const T = tm || 1;
     const aMin = Math.min(...pts.map((p) => p.a)) - 0.6, aMax = Math.max(...pts.map((p) => p.a)) + 0.6;
     const X = (v) => pl + (v / T) * (W - pl - pr);
     const Y = (a) => pt + ((aMax - a) / (aMax - aMin)) * (H - pt - pb);
-    let s = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="경로 단면도">`;
+    let s = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${t('profTitle')}">`;
     // 땅 기준선
     s += `<line x1="${pl}" y1="${Y(0)}" x2="${W - pr}" y2="${Y(0)}" stroke="var(--line)" stroke-dasharray="3 3"/>`;
     // 건물 띠
@@ -755,7 +800,7 @@
       const col = BCOLOR[bid] || '#5b6478';
       const x1 = X(seg[0].t), x2 = Math.max(X(seg[seg.length - 1].t), x1 + 14);
       s += `<rect x="${x1}" y="${Y(hi + 0.5)}" width="${x2 - x1}" height="${Y(lo - 0.5) - Y(hi + 0.5)}" rx="4" fill="${col}" fill-opacity=".13" stroke="${col}" stroke-opacity=".5"/>`;
-      s += `<text x="${(x1 + x2) / 2}" y="${Y(lo - 0.5) + 11}" text-anchor="middle" font-size="10" font-weight="700" fill="${col}">${bid}관</text>`;
+      s += `<text x="${(x1 + x2) / 2}" y="${Y(lo - 0.5) + 11}" text-anchor="middle" font-size="10" font-weight="700" fill="${col}">${t('bldg', bid)}</text>`;
       i = j + 1;
     }
     // 경로 선
@@ -767,7 +812,7 @@
       else if (e.outdoor) st = 'stroke="#12b76a" stroke-width="3"';
       s += `<line x1="${X(A.t)}" y1="${Y(A.a)}" x2="${X(B.t)}" y2="${Y(B.a)}" ${st} stroke-linecap="round"/>`;
       if (e.type === 'elevator') {
-        const fl = (p) => p.n.level.split(':')[1] + '층';
+        const fl = (p) => floorLabel(p.n.level.split(':')[1]);
         s += `<text x="${X(A.t) - 3}" y="${Y(A.a) - 5}" text-anchor="end" font-size="9.5" fill="#7a5af8">${fl(A)}</text>`;
         s += `<text x="${X(B.t) + 4}" y="${Y(B.a) - 5}" font-size="9.5" fill="#7a5af8">🛗 ${fl(B)}</text>`;
       }
@@ -775,10 +820,10 @@
     const S = pts[0], E = pts[pts.length - 1];
     s += `<circle cx="${X(S.t)}" cy="${Y(S.a)}" r="5" fill="#12b76a" stroke="#fff" stroke-width="1.5"/>`;
     s += `<circle cx="${X(E.t)}" cy="${Y(E.a)}" r="5" fill="#d92d20" stroke="#fff" stroke-width="1.5"/>`;
-    s += `<text x="${pl}" y="${H - 18}" font-size="10" fill="var(--muted)">출발</text>`;
-    s += `<text x="${W - pr}" y="${H - 18}" text-anchor="end" font-size="10" fill="var(--muted)">약 ${fmt(T)} 뒤 도착</text>`;
+    s += `<text x="${pl}" y="${H - 18}" font-size="10" fill="var(--muted)">${t('start')}</text>`;
+    s += `<text x="${W - pr}" y="${H - 18}" text-anchor="end" font-size="10" fill="var(--muted)">${t('arriveIn', fmt(T))}</text>`;
     // 범례
-    const lg = [['#12b76a', '바깥 걷기'], ['var(--route)', '건물 안'], ['#7a5af8', '엘리베이터'], ['#667085', '계단']];
+    const lg = [['#12b76a', t('lgOut')], ['var(--route)', t('lgIn')], ['#7a5af8', t('lgEv')], ['#667085', t('lgSt')]];
     lg.forEach(([c, l], k) => { const x = pl + k * 80; s += `<rect x="${x}" y="${H - 9}" width="12" height="4" rx="2" fill="${c}"/><text x="${x + 16}" y="${H - 4}" font-size="9.5" fill="var(--muted)">${l}</text>`; });
     return s + '</svg>';
   }
@@ -804,27 +849,27 @@
   function run() {
     const from = $('from').value, to = $('to').value, box = $('result');
     box.hidden = false;
-    $('routeText').innerHTML = `<div><span class="k">출발</span>${nodes[from].name}</div><div><span class="k">도착</span>${nodes[to].name}</div>`;
-    if (from === to) { box.innerHTML = '<div class="err">출발지와 도착지가 같아요.</div>'; return; }
+    $('routeText').innerHTML = `<div><span class="k">${t('from')}</span>${nodes[from].name}</div><div><span class="k">${t('to')}</span>${nodes[to].name}</div>`;
+    if (from === to) { box.innerHTML = `<div class="err">${t('same')}</div>`; return; }
     const route = findRoute(from, to, PROFILES[profile].cost);
     if (!route) {
       current = null; renderTabs(); drawRouteOnMap();
-      box.innerHTML = `<div class="err">'${PROFILES[profile].label}' 조건으로 갈 수 있는 길이 없어요. (공사 구간 때문일 수 있어요)</div>`;
+      box.innerHTML = `<div class="err">${t('noRoute', PROFILES[profile].label)}</div>`;
       return;
     }
     const steps = buildSteps(route);
     current = { route, steps }; activeStep = -1;
     const nEV = route.edges.filter((e) => e.type === 'elevator').length;
     const nStairs = route.edges.filter((e) => e.type === 'stairs').length;
-    const tags = [nEV ? `엘리베이터 ${nEV}회` : null, nStairs ? `계단 ${nStairs}구간` : '계단 없음'].filter(Boolean).join(' · ');
-    const skipped = [...new Set(edges.filter((e) => e.construction).map((e) => e.note))].join(', ');
+    const tags = [nEV ? t('evCount', nEV) : null, nStairs ? t('stCount', nStairs) : t('noStairs')].filter(Boolean).join(' · ');
+    const skipped = [...new Set(edges.filter((e) => e.construction).map((e) => tr(e.note)))].join(', ');
     box.innerHTML = `
-      <div class="summary"><b>약 ${fmt(route.time)}</b> · ${PROFILES[profile].label}<br><span class="m" style="color:var(--muted);font-size:13px">${tags}</span></div>
-      <button class="btn primary guideBtn" id="guideBtn" type="button">▶ 한 단계씩 안내 시작</button>
-      <div class="profile"><div class="ph">경로 단면도 <span>옆에서 본 모습 · 높이는 대략</span></div>${profileSVG(route)}</div>
+      <div class="summary"><b>${about(route.time)}</b> · ${PROFILES[profile].label}<br><span class="m" style="color:var(--muted);font-size:13px">${tags}</span></div>
+      <button class="btn primary guideBtn" id="guideBtn" type="button">${t('guideStart')}</button>
+      <div class="profile"><div class="ph">${t('profTitle')} <span>${t('profSub')}</span></div>${profileSVG(route)}</div>
       <ol class="steps">${steps.map((st, i) => `<li data-i="${i}"><span class="ic">${st.icon}</span><div><div class="t">${st.text}</div><div class="m">${st.meta}</div></div></li>`).join('')}
-        <li data-i="end"><span class="ic">🏁</span><div><div class="t">도착: ${nodes[to].name}</div></div></li></ol>
-      ${skipped ? `<div class="cons-label" style="margin-top:8px;color:var(--warn)">🚧 공사 구간은 피해서 안내했어요: ${skipped}</div>` : ''}`;
+        <li data-i="end"><span class="ic">🏁</span><div><div class="t">${t('arrive', nodes[to].name)}</div></div></li></ol>
+      ${skipped ? `<div class="cons-label" style="margin-top:8px;color:var(--warn)">${t('consAvoid', skipped)}</div>` : ''}`;
     $('guideBtn').onclick = () => startGuide(0);
     box.querySelectorAll('li').forEach((li) => li.onclick = () => {
       if (li.dataset.i === 'end') { activeStep = -1; show(nodes[to].level); return; }
@@ -869,15 +914,15 @@
     activeStep = end ? -1 : guideIdx;
     const done = end ? route.time : route.edges.slice(0, st.i0).reduce((s, e) => s + e.time, 0);
     const E = nodes[route.path[route.path.length - 1]];
-    $('gvCount').textContent = end ? '도착' : `${guideIdx + 1} / ${N} 단계`;
-    $('gvLeft').textContent = end ? '' : `남은 시간 약 ${fmt(route.time - done)}`;
+    $('gvCount').textContent = end ? t('gvArrived') : t('gvStep', guideIdx + 1, N);
+    $('gvLeft').textContent = end ? '' : t('gvLeft', fmt(route.time - done));
     $('gvBar').style.width = (route.time ? (done / route.time) * 100 : 100) + '%';
     $('gvIc').textContent = end ? '🏁' : st.icon;
-    $('gvT').textContent = end ? `도착: ${E.name}` : st.text;
-    $('gvM').textContent = end ? '수고했어요! 목적지에 도착했어요.' : [st.meta, st.hint].filter(Boolean).join(' · ');
-    $('gvNextTxt').textContent = end ? '' : guideIdx + 1 < N ? `다음: ${steps[guideIdx + 1].text}` : `다음: 도착 (${E.name})`;
+    $('gvT').textContent = end ? t('arrive', E.name) : st.text;
+    $('gvM').textContent = end ? t('gvDone') : [st.meta, st.hint].filter(Boolean).join(' · ');
+    $('gvNextTxt').textContent = end ? '' : guideIdx + 1 < N ? t('gvNextIs', steps[guideIdx + 1].text) : t('gvNextEnd', E.name);
     $('gvPrev').disabled = guideIdx === 0;
-    $('gvNext').textContent = end ? '처음부터 다시' : guideIdx + 1 === N ? '도착 ▶' : '다음 ▶';
+    $('gvNext').textContent = end ? t('gvAgain') : guideIdx + 1 === N ? t('gvArriveBtn') : t('gvNextBtn');
     if (isPhone() && sheetState === 'fit') setSheet('fit'); // 글 길이가 바뀌면 패널 높이도 맞춤
     // 위쪽 화면: 이번 단계가 있는 층(또는 지도)
     const lv = end ? E.level : st.level;
@@ -929,7 +974,7 @@
     document.documentElement.style.setProperty('--sheet', (px != null ? px : sheetPx(st)) + 'px');
     document.body.classList.toggle('sheet-hidden', st === 'hidden');
     $('sheetToggle').textContent = st === 'hidden' ? '▲' : '▼';
-    $('sheetToggle').setAttribute('aria-label', st === 'hidden' ? '패널 펼치기' : '패널 숨기기');
+    $('sheetToggle').setAttribute('aria-label', t(st === 'hidden' ? 'sheetShow' : 'sheetHide'));
     if (st === 'hidden') $('sheet').scrollTop = 0;
   }
   $('sheetToggle').onclick = (ev) => { ev.stopPropagation(); setSheet(sheetState === 'hidden' ? lastOpen : 'hidden'); };
@@ -999,7 +1044,7 @@
   function setGpsNode(lat, lng) {
     for (let i = edges.length - 1; i >= 0; i--) if (edges[i].gps) edges.splice(i, 1);
     Object.keys(adj).forEach((k) => { adj[k] = adj[k].filter((x) => !x.e.gps); });
-    nodes[GPS_ID] = { id: GPS_ID, level: 'out', lat, lng, name: '현재 위치 (GPS)', place: true };
+    nodes[GPS_ID] = { id: GPS_ID, level: 'out', lat, lng, name: t('gpsName'), place: true };
     adj[GPS_ID] = [];
     const near = Object.values(nodes).filter((n) => n.level === 'out' && n.id !== GPS_ID)
       .map((n) => ({ n, d: distM(nodes[GPS_ID], n) })).sort((a, b) => a.d - b.d).slice(0, 2);
@@ -1009,7 +1054,7 @@
     });
     // 출발·도착 목록 맨 위에 "현재 위치" 추가 (한 번만)
     ['from', 'to'].forEach((s) => {
-      if (!$(s).querySelector('option[value="gps"]')) $(s).insertAdjacentHTML('afterbegin', '<option value="gps">📍 현재 위치 (GPS)</option>');
+      if (!$(s).querySelector('option[value="gps"]')) $(s).insertAdjacentHTML('afterbegin', `<option value="gps">📍 ${t('gpsName')}</option>`);
     });
     return near[0].d;
   }
@@ -1018,18 +1063,18 @@
     const ll = [lat, lng];
     if (!gpsDot) {
       gpsRing = L.circle(ll, { pane: 'gpsPane', radius: acc, color: '#1f5bd8', weight: 1, fillColor: '#1f5bd8', fillOpacity: 0.12, interactive: false }).addTo(map);
-      gpsDot = L.circleMarker(ll, { pane: 'gpsPane', radius: 8, color: '#fff', weight: 3, fillColor: '#1f5bd8', fillOpacity: 1 }).bindTooltip('현재 위치').addTo(map);
+      gpsDot = L.circleMarker(ll, { pane: 'gpsPane', radius: 8, color: '#fff', weight: 3, fillColor: '#1f5bd8', fillOpacity: 1 }).bindTooltip(t('gpsHere')).addTo(map);
     } else { gpsRing.setLatLng(ll).setRadius(acc); gpsDot.setLatLng(ll); }
     const far = setGpsNode(lat, lng);
     if (far > 400) {
-      toast(`캠퍼스에서 멀리 있어요 (가장 가까운 길까지 약 ${Math.round(far)}m). 캠퍼스 안에서 다시 시도해 주세요.`, 5000);
+      toast(t('gpsFar', Math.round(far)), 5000);
       gpsWantFrom = false; gpsFirst = false; // 캠퍼스 밖이면 지도를 옮기지 않고, 출발 목록에서도 뺌
       ['from', 'to'].forEach((s) => {
         const o = $(s).querySelector('option[value="gps"]');
         if (o) { if ($(s).value === GPS_ID) setPlace(s, s === 'from' ? 'pond' : '310:1:H'); o.remove(); }
       });
     } else {
-      if (gpsFirst) toast(acc > 50 ? `현재 위치를 찾았어요. 오차가 커요 (약 ${Math.round(acc)}m) — 건물 안이면 바깥에서 다시 해 보세요.` : `현재 위치를 찾았어요 (오차 약 ${Math.round(acc)}m)`, 4500);
+      if (gpsFirst) toast(t(acc > 50 ? 'gpsFoundBad' : 'gpsFound', Math.round(acc)), 4500);
       if (gpsWantFrom) { setPlace('from', GPS_ID); gpsWantFrom = false; }
     }
     if (gpsFirst) {
@@ -1045,19 +1090,17 @@
   }
   function onGpsErr(err) {
     gpsFirst = true;
-    toast(err.code === 1 ? '위치 권한이 꺼져 있어요. 브라우저 설정에서 이 사이트의 위치 허용을 켜 주세요.'
-      : err.code === 3 ? '위치를 찾는 데 시간이 너무 걸려요. 하늘이 보이는 곳에서 다시 해 보세요.'
-        : '위치를 찾지 못했어요. 잠시 후 다시 해 보세요.', 5000);
+    toast(t(err.code === 1 ? 'gpsDenied' : err.code === 3 ? 'gpsTimeout' : 'gpsFail'), 5000);
     if (gpsWatch != null) { navigator.geolocation.clearWatch(gpsWatch); gpsWatch = null; }
     document.querySelectorAll('.gps-ctl a').forEach((a) => a.classList.remove('on'));
   }
   function startGps(setFrom) {
-    if (!navigator.geolocation) { toast('이 브라우저는 위치 기능을 지원하지 않아요.'); return; }
-    if (!window.isSecureContext) { toast('위치 기능은 https 주소에서만 작동해요.'); return; }
+    if (!navigator.geolocation) { toast(t('gpsNoSupport')); return; }
+    if (!window.isSecureContext) { toast(t('gpsHttps')); return; }
     gpsWantFrom = setFrom; gpsFirst = true;
     document.querySelectorAll('.gps-ctl a').forEach((a) => a.classList.add('on'));
     if (gpsWatch == null) {
-      toast('현재 위치를 찾는 중…', 8000);
+      toast(t('gpsFinding'), 8000);
       gpsWatch = navigator.geolocation.watchPosition(onGps, onGpsErr, { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
     } else if (gpsDot) { // 이미 켜져 있으면 바로 그 위치로
       const p = gpsDot.getLatLng();
@@ -1068,7 +1111,7 @@
   const gpsCtl = L.control({ position: 'topleft' });
   gpsCtl.onAdd = () => {
     const d = L.DomUtil.create('div', 'leaflet-bar gps-ctl');
-    d.innerHTML = '<a href="#" role="button" title="내 위치 보기" aria-label="내 위치 보기">📍</a>';
+    d.innerHTML = `<a href="#" role="button" title="${t('myLoc')}" aria-label="${t('myLoc')}" data-i18n-title="myLoc" data-i18n-aria="myLoc">📍</a>`;
     L.DomEvent.disableClickPropagation(d);
     d.querySelector('a').onclick = (ev) => { ev.preventDefault(); startGps(false); };
     return d;
@@ -1177,6 +1220,30 @@
   $('coordMode').addEventListener('change', () => {
     if ($('coordMode').checked && $('consMode').checked) { $('consMode').checked = false; drawBase(); drawRouteOnMap(); renderConsEditor(); }
   });
+
+  // ---------------- 언어 바꾸기 (한국어 ↔ English) ----------------
+  // 버튼: 설정 화면 제목 옆, 첫 화면 오른쪽 위. 바꾸면 보이는 글자를 모두 다시 그림 (보던 경로·단계는 유지)
+  function setLanguage(l) {
+    I18N.setLang(l);
+    applyLangNames();
+    I18N.applyStatic();
+    const f = $('from').value, to = $('to').value;
+    fillSelect($('from'), f); fillSelect($('to'), to);
+    setPlace('from', f); setPlace('to', to);
+    renderProfiles();
+    $('sheetTitle').textContent = t({ plan: 'sheetPlan', route: 'sheetRoute', guide: 'sheetGuide' }[curView]);
+    setSheet(sheetState === 'fit' ? 'fit' : sheetState); // 화살표 버튼 설명 글자
+    drawBlocks(); paintMain(); drawBase(); relabelBaseMap();
+    const keep = { c: map.getCenter(), z: map.getZoom(), lv: shownLevel };
+    if (curView === 'route' && current) { run(); show(keep.lv); map.setView(keep.c, keep.z, { animate: false }); } // 보던 화면·지도 위치 그대로
+    else if (curView === 'guide' && current) { const i = guideIdx; run(); guideGo(i); }
+    else show(shownLevel);
+  }
+  document.querySelectorAll('.langBtn').forEach((b) => b.addEventListener('click', (ev) => {
+    ev.stopPropagation(); // 첫 화면 버튼: 첫 화면이 닫히지 않게
+    setLanguage(I18N.lang === 'ko' ? 'en' : 'ko');
+  }));
+  I18N.applyStatic(); // 처음 열 때 (영어로 정해져 있으면 바로 영어로)
 
   applyCons();
   drawBase();
