@@ -78,6 +78,11 @@
   .modal img { width: 100%; border-radius: 8px; margin: 8px 0; }
   .modal .pick { display: block; width: 100%; text-align: left; margin-top: 6px; }
   .cons-label { font-size: 13px; }
+  /* 내 위치(GPS) */
+  #toast { position: absolute; left: 50%; top: 56px; transform: translateX(-50%); z-index: 950; max-width: calc(100% - 120px); background: rgba(29,35,48,.9); color: #fff; font-size: 13px; line-height: 1.4; padding: 8px 14px; border-radius: 16px; text-align: center; opacity: 0; pointer-events: none; transition: opacity .25s; }
+  #toast.show { opacity: 1; }
+  .gps-ctl a { display: flex !important; align-items: center; justify-content: center; font-size: 17px; text-decoration: none; }
+  .gps-ctl a.on { background: var(--accent-soft); }
   .leaflet-tooltip.bname { background: rgba(255,255,255,.85); border: 0; box-shadow: none; color: #475467; font-size: 11px; padding: 1px 5px; }
   .leaflet-tooltip.bname::before { display: none; }
   #map.far .leaflet-tooltip.bname { display: none; }
@@ -177,6 +182,7 @@
     <label class="f">출발</label>
     <div class="row">
       <select id="from"></select>
+      <button class="btn" id="gpsBtn" title="GPS로 현재 위치에서 출발">📍</button>
       <button class="btn" id="photoBtn" title="사진으로 현재 위치 찾기">📷</button>
     </div>
     <input type="file" id="photoInput" accept="image/*" capture="environment" hidden>
@@ -219,6 +225,7 @@
     <div class="view">
       <div id="map"></div>
       <div id="floor"></div>
+      <div id="toast" role="status" aria-live="polite"></div>
       <div class="legend">
         <span><i style="border-color:var(--route)"></i>추천 경로</span>
         <span><i style="border-color:#8b95a7;border-top-style:dashed"></i>계단</span>

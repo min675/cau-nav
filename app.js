@@ -292,7 +292,7 @@
     const editing = $('consMode').checked;
     edges.forEach((e) => {
       const A = nodes[e.a], B = nodes[e.b];
-      if (A.level !== 'out' || B.level !== 'out') return;
+      if (e.gps || A.level !== 'out' || B.level !== 'out') return; // 현재 위치 연결선은 그리지 않음
       const ll = [[A.lat, A.lng], [B.lat, B.lng]];
       let style = { color: '#8b95a7', weight: 4, opacity: 0.8 };
       if (e.type === 'stairs') style = { color: '#8b95a7', weight: 4, dashArray: '4 6' };
@@ -311,7 +311,7 @@
         hit.on('click', (ev) => { L.DomEvent.stop(ev); toggleOutdoor(e); });
       }
     });
-    Object.values(nodes).filter((n) => n.level === 'out').forEach((n) => {
+    Object.values(nodes).filter((n) => n.level === 'out' && n.id !== 'gps').forEach((n) => {
       L.circleMarker([n.lat, n.lng], { radius: 4, color: '#5b6478', fillColor: '#fff', fillOpacity: 1, weight: 2 }).bindTooltip(n.name).addTo(baseLayer);
     });
     // 출입구 아이콘 (건물 색 테두리)
@@ -617,6 +617,103 @@
     $('from').value = b.dataset.id; $('photoModal').classList.remove('open');
   };
   $('photoClose').onclick = () => $('photoModal').classList.remove('open');
+
+  // ---------------- 내 위치 (GPS) ----------------
+  // 휴대폰 GPS로 대략적인 위치를 찾아 파란 점 + 오차 범위(원)로 표시.
+  // 현재 위치를 임시 출발점('gps')으로 만들어 가장 가까운 바깥 길 2곳에 연결 → 거기서부터 경로를 찾음.
+  // 건물 안에서는 GPS가 부정확하고 층도 알 수 없으므로 바깥에 있을 때를 기준으로 함.
+  const GPS_ID = 'gps';
+  let gpsWatch = null, gpsDot = null, gpsRing = null, gpsFirst = true, gpsWantFrom = false, gpsLastRun = null, toastTimer = null;
+  map.createPane('gpsPane').style.zIndex = 640;
+  const distM = (p, q) => {
+    const r = (d) => (d * Math.PI) / 180, dLat = r(q.lat - p.lat), dLng = r(q.lng - p.lng);
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(r(p.lat)) * Math.cos(r(q.lat)) * Math.sin(dLng / 2) ** 2;
+    return 2 * 6371000 * Math.asin(Math.sqrt(h));
+  };
+  function toast(msg, ms = 3500) {
+    $('toast').textContent = msg; $('toast').classList.add('show');
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.remove('show'), ms);
+  }
+  // 임시 출발점 'gps'를 만들고 가까운 바깥 점 2곳과 연결. 가장 가까운 점까지 거리(m)를 돌려줌
+  function setGpsNode(lat, lng) {
+    for (let i = edges.length - 1; i >= 0; i--) if (edges[i].gps) edges.splice(i, 1);
+    Object.keys(adj).forEach((k) => { adj[k] = adj[k].filter((x) => !x.e.gps); });
+    nodes[GPS_ID] = { id: GPS_ID, level: 'out', lat, lng, name: '현재 위치 (GPS)', place: true };
+    adj[GPS_ID] = [];
+    const near = Object.values(nodes).filter((n) => n.level === 'out' && n.id !== GPS_ID)
+      .map((n) => ({ n, d: distM(nodes[GPS_ID], n) })).sort((a, b) => a.d - b.d).slice(0, 2);
+    near.forEach(({ n, d }) => {
+      const e = { a: GPS_ID, b: n.id, type: 'walk', outdoor: true, gps: true, time: Math.max(1, Math.round(d / 1.2)) };
+      edges.push(e); adj[GPS_ID].push({ to: n.id, e }); adj[n.id].push({ to: GPS_ID, e });
+    });
+    // 출발·도착 목록 맨 위에 "현재 위치" 추가 (한 번만)
+    ['from', 'to'].forEach((s) => {
+      if (!$(s).querySelector('option[value="gps"]')) $(s).insertAdjacentHTML('afterbegin', '<option value="gps">📍 현재 위치 (GPS)</option>');
+    });
+    return near[0].d;
+  }
+  function onGps(pos) {
+    const { latitude: lat, longitude: lng, accuracy: acc } = pos.coords;
+    const ll = [lat, lng];
+    if (!gpsDot) {
+      gpsRing = L.circle(ll, { pane: 'gpsPane', radius: acc, color: '#1f5bd8', weight: 1, fillColor: '#1f5bd8', fillOpacity: 0.12, interactive: false }).addTo(map);
+      gpsDot = L.circleMarker(ll, { pane: 'gpsPane', radius: 8, color: '#fff', weight: 3, fillColor: '#1f5bd8', fillOpacity: 1 }).bindTooltip('현재 위치').addTo(map);
+    } else { gpsRing.setLatLng(ll).setRadius(acc); gpsDot.setLatLng(ll); }
+    const far = setGpsNode(lat, lng);
+    if (far > 400) {
+      toast(`캠퍼스에서 멀리 있어요 (가장 가까운 길까지 약 ${Math.round(far)}m). 캠퍼스 안에서 다시 시도해 주세요.`, 5000);
+      gpsWantFrom = false; gpsFirst = false; // 캠퍼스 밖이면 지도를 옮기지 않고, 출발 목록에서도 뺌
+      ['from', 'to'].forEach((s) => {
+        const o = $(s).querySelector('option[value="gps"]');
+        if (o) { if ($(s).value === GPS_ID) $(s).value = s === 'from' ? 'pond' : '310:1:H'; o.remove(); }
+      });
+    } else {
+      if (gpsFirst) toast(acc > 50 ? `현재 위치를 찾았어요. 오차가 커요 (약 ${Math.round(acc)}m) — 건물 안이면 바깥에서 다시 해 보세요.` : `현재 위치를 찾았어요 (오차 약 ${Math.round(acc)}m)`, 4500);
+      if (gpsWantFrom) { $('from').value = GPS_ID; gpsWantFrom = false; }
+    }
+    if (gpsFirst) {
+      gpsFirst = false;
+      if (shownLevel !== 'out') show('out');
+      map.setView(ll, Math.max(map.getZoom(), 18));
+      if (isPhone()) map.panBy([0, sheetPx(sheetState) / 2], { animate: false });
+    }
+    // 현재 위치에서 출발하는 경로를 보고 있으면, 15m 이상 움직였을 때 다시 계산
+    if (!$('routeView').hidden && $('from').value === GPS_ID && (!gpsLastRun || distM(gpsLastRun, { lat, lng }) > 15)) {
+      gpsLastRun = { lat, lng }; run();
+    }
+  }
+  function onGpsErr(err) {
+    gpsFirst = true;
+    toast(err.code === 1 ? '위치 권한이 꺼져 있어요. 브라우저 설정에서 이 사이트의 위치 허용을 켜 주세요.'
+      : err.code === 3 ? '위치를 찾는 데 시간이 너무 걸려요. 하늘이 보이는 곳에서 다시 해 보세요.'
+        : '위치를 찾지 못했어요. 잠시 후 다시 해 보세요.', 5000);
+    if (gpsWatch != null) { navigator.geolocation.clearWatch(gpsWatch); gpsWatch = null; }
+    document.querySelectorAll('.gps-ctl a').forEach((a) => a.classList.remove('on'));
+  }
+  function startGps(setFrom) {
+    if (!navigator.geolocation) { toast('이 브라우저는 위치 기능을 지원하지 않아요.'); return; }
+    if (!window.isSecureContext) { toast('위치 기능은 https 주소에서만 작동해요.'); return; }
+    gpsWantFrom = setFrom; gpsFirst = true;
+    document.querySelectorAll('.gps-ctl a').forEach((a) => a.classList.add('on'));
+    if (gpsWatch == null) {
+      toast('현재 위치를 찾는 중…', 8000);
+      gpsWatch = navigator.geolocation.watchPosition(onGps, onGpsErr, { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
+    } else if (gpsDot) { // 이미 켜져 있으면 바로 그 위치로
+      const p = gpsDot.getLatLng();
+      onGps({ coords: { latitude: p.lat, longitude: p.lng, accuracy: gpsRing.getRadius() } });
+    }
+  }
+  // 지도 왼쪽 위(확대 버튼 아래) "내 위치" 버튼
+  const gpsCtl = L.control({ position: 'topleft' });
+  gpsCtl.onAdd = () => {
+    const d = L.DomUtil.create('div', 'leaflet-bar gps-ctl');
+    d.innerHTML = '<a href="#" role="button" title="내 위치 보기" aria-label="내 위치 보기">📍</a>';
+    L.DomEvent.disableClickPropagation(d);
+    d.querySelector('a').onclick = (ev) => { ev.preventDefault(); startGps(false); };
+    return d;
+  };
+  gpsCtl.addTo(map);
+  $('gpsBtn').onclick = () => startGps(true); // 출발 옆 📍: 현재 위치를 출발지로
 
   // ---------------- 공사 구간 편집 ----------------
   // data.js의 공사 정보가 기본값. 화면에서 바꾼 내용은 이 브라우저(localStorage)에만 저장됨.
