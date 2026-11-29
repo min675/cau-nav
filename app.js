@@ -15,7 +15,7 @@
     rain: { label: '비 오는 날', desc: '실외 구간 최소화', cost: (e) => e.time * (e.outdoor ? 3 : 1) },
   };
   let profile = 'shortest';
-  const BCOLOR = { '203': '#3e8ef7', '303': '#7a5af8', '310': '#ef8a17' }; // 건물별 색 (지도·단면도)
+  const BCOLOR = { '203': '#3e8ef7', '303': '#3e8ef7', '310': '#3e8ef7' }; // 경로 건물 색 (지도·단면도): 모두 파랑으로 통일
 
   // ---------------- 층 이름 ----------------
   const levelLabel = (lv) => {
@@ -101,7 +101,89 @@
   }
   fillSelect($('from'), 'pond');
   fillSelect($('to'), '310:1:H');
-  $('swapBtn').onclick = () => { const f = $('from').value; $('from').value = $('to').value; $('to').value = f; };
+
+  // ---------------- 장소 검색 (출발·도착 입력칸) ----------------
+  // 이름 일부("식당", "B413", "303관"), 초성("ㅊㄹㅇㅁ"), 비슷한 말("학식"→식당)로 찾기.
+  // 고른 장소는 숨겨진 select(#from, #to)에 저장 → 나머지 코드는 select 값을 그대로 씀
+  const CHO = 'ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ';
+  const cho = (s) => [...s].map((c) => { const k = c.charCodeAt(0) - 0xac00; return k >= 0 && k < 11172 ? CHO[Math.floor(k / 588)] : c; }).join('');
+  const norm = (s) => String(s).toLowerCase().replace(/[\s()]/g, '');
+  const ALIAS = { 학식: '식당', 밥: '식당', 밥집: '식당', 카페: '카페', 커피: '카페', 편의점: '편의시설', 우체국: '우편', 공연장: '공연', 연못: '청룡연못', 도서관: '도서관' };
+  const placeIds = () => [...$('from').options].map((o) => o.value); // GPS가 켜지면 'gps'도 포함됨
+  function searchPlaces(q) {
+    let k = norm(q);
+    if (ALIAS[k]) k = norm(ALIAS[k]);
+    const ids = placeIds();
+    if (!k) return ids.map((id) => ({ id, s: 0 }));
+    const onlyCho = /^[ㄱ-ㅎ]+$/.test(k);
+    return ids.map((id) => {
+      const n = norm(nodes[id].name);
+      if (n.startsWith(k)) return { id, s: 0 };
+      if (n.includes(k)) return { id, s: 1 };
+      if (onlyCho && cho(n).includes(k)) return { id, s: 2 };
+      return null;
+    }).filter(Boolean).sort((a, b) => a.s - b.s);
+  }
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const groupOf = (id) => (nodes[id].level === 'out' ? '바깥' : `${bName(nodes[id].level.split(':')[0])} · ${nodes[id].level.split(':')[1]}층`);
+  // 이름 표시: 앞의 "법학관(303관) B1층" 부분은 작은 글씨로 따로 보여 주고, 찾은 글자는 노란색
+  function sugLabel(id, q) {
+    const full = nodes[id].name, lv = nodes[id].level;
+    let main = full;
+    if (lv !== 'out') { const pre = `${bName(lv.split(':')[0])}(${lv.split(':')[0]}관) ${lv.split(':')[1]}층 `; if (full.startsWith(pre)) main = full.slice(pre.length); }
+    let html = esc(main);
+    const k = q.trim();
+    if (k) { const i = main.toLowerCase().indexOf(k.toLowerCase()); if (i >= 0) html = esc(main.slice(0, i)) + '<mark>' + esc(main.slice(i, i + k.length)) + '</mark>' + esc(main.slice(i + k.length)); }
+    return `${html}<small>${esc(groupOf(id))}</small>`;
+  }
+  function setPlace(which, id) { // which: 'from' | 'to'
+    $(which).value = id;
+    $(which + 'Q').value = nodes[id] ? nodes[id].name : '';
+  }
+  function bindSearch(which) {
+    const inp = $(which + 'Q'), box = $(which + 'Sug');
+    let list = [], act = -1;
+    const close = () => { box.hidden = true; act = -1; };
+    const render = () => {
+      list = searchPlaces(inp.value).slice(0, 30).map((r) => r.id);
+      box.innerHTML = list.length ? list.map((id, i) => `<button type="button" role="option" data-id="${id}" class="${i === act ? 'act' : ''}">${sugLabel(id, inp.value)}</button>`).join('')
+        : '<div class="none">찾는 장소가 없어요. 건물 이름·층·방 번호로 찾아보세요.</div>';
+      box.hidden = false;
+    };
+    inp.addEventListener('focus', () => {
+      inp.select();
+      if (isPhone() && sheetState !== 'full') setSheet('full'); // 휴대폰 키보드에 가리지 않게 패널을 높게
+      // 처음엔 전체 목록 (지금 고른 장소 이름이 들어 있으면 그걸로 거르지 않음)
+      list = placeIds(); act = -1;
+      box.innerHTML = list.map((id) => `<button type="button" role="option" data-id="${id}">${sugLabel(id, '')}</button>`).join('');
+      box.hidden = false;
+    });
+    inp.addEventListener('input', () => { act = -1; render(); });
+    inp.addEventListener('keydown', (ev) => {
+      if (box.hidden) return;
+      if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+        ev.preventDefault();
+        act = Math.max(0, Math.min(list.length - 1, act + (ev.key === 'ArrowDown' ? 1 : -1)));
+        [...box.querySelectorAll('button')].forEach((b, i) => b.classList.toggle('act', i === act));
+        const b = box.querySelectorAll('button')[act]; if (b) b.scrollIntoView({ block: 'nearest' });
+      } else if (ev.key === 'Enter') {
+        ev.preventDefault();
+        const id = list[act >= 0 ? act : 0];
+        if (id) { setPlace(which, id); close(); inp.blur(); }
+      } else if (ev.key === 'Escape') { close(); inp.blur(); }
+    });
+    // 목록을 누를 때 입력칸이 먼저 blur 되어 목록이 사라지지 않도록 mousedown에서 막음
+    box.addEventListener('mousedown', (ev) => ev.preventDefault());
+    box.addEventListener('click', (ev) => {
+      const b = ev.target.closest('button'); if (!b) return;
+      setPlace(which, b.dataset.id); close(); inp.blur();
+    });
+    inp.addEventListener('blur', () => { setTimeout(close, 150); setPlace(which, $(which).value); }); // 고르지 않고 나가면 원래 장소로
+  }
+  bindSearch('from'); bindSearch('to');
+  setPlace('from', $('from').value); setPlace('to', $('to').value);
+
+  $('swapBtn').onclick = () => { const f = $('from').value; setPlace('from', $('to').value); setPlace('to', f); };
 
   // 사용자 상태: 설정 화면에는 큰 버튼, 경로 안내 화면에는 작은 칩(바로 바꿔서 다시 찾기)
   function renderProfiles() {
@@ -614,7 +696,7 @@
   };
   $('photoPicks').onclick = (ev) => {
     const b = ev.target.closest('button'); if (!b) return;
-    $('from').value = b.dataset.id; $('photoModal').classList.remove('open');
+    setPlace('from', b.dataset.id); $('photoModal').classList.remove('open');
   };
   $('photoClose').onclick = () => $('photoModal').classList.remove('open');
 
@@ -665,11 +747,11 @@
       gpsWantFrom = false; gpsFirst = false; // 캠퍼스 밖이면 지도를 옮기지 않고, 출발 목록에서도 뺌
       ['from', 'to'].forEach((s) => {
         const o = $(s).querySelector('option[value="gps"]');
-        if (o) { if ($(s).value === GPS_ID) $(s).value = s === 'from' ? 'pond' : '310:1:H'; o.remove(); }
+        if (o) { if ($(s).value === GPS_ID) setPlace(s, s === 'from' ? 'pond' : '310:1:H'); o.remove(); }
       });
     } else {
       if (gpsFirst) toast(acc > 50 ? `현재 위치를 찾았어요. 오차가 커요 (약 ${Math.round(acc)}m) — 건물 안이면 바깥에서 다시 해 보세요.` : `현재 위치를 찾았어요 (오차 약 ${Math.round(acc)}m)`, 4500);
-      if (gpsWantFrom) { $('from').value = GPS_ID; gpsWantFrom = false; }
+      if (gpsWantFrom) { setPlace('from', GPS_ID); gpsWantFrom = false; }
     }
     if (gpsFirst) {
       gpsFirst = false;

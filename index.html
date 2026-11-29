@@ -26,6 +26,17 @@
   select { width: 100%; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text); }
   .row { display: flex; gap: 6px; align-items: center; }
   .row select { flex: 1; }
+  /* 장소 검색 */
+  .combo { position: relative; flex: 1; min-width: 0; }
+  .combo input { width: 100%; font: inherit; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text); }
+  .combo input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .sug { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 20; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 18px rgba(0,0,0,.14); max-height: 260px; overflow-y: auto; }
+  .sug button { display: block; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); background: none; padding: 9px 12px; cursor: pointer; color: var(--text); font-size: 14px; }
+  .sug button:last-child { border-bottom: 0; }
+  .sug button:hover, .sug button.act { background: var(--accent-soft); }
+  .sug button small { display: block; color: var(--muted); font-size: 11.5px; margin-top: 1px; }
+  .sug mark { background: #fff1a8; color: inherit; padding: 0; }
+  .sug .none { padding: 10px 12px; color: var(--muted); font-size: 13px; }
   .btn { border: 1px solid var(--line); background: var(--panel); color: var(--text); padding: 9px 12px; border-radius: 8px; cursor: pointer; white-space: nowrap; }
   .btn:hover { background: var(--bg); }
   .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); width: 100%; margin-top: 14px; font-weight: 600; }
@@ -179,19 +190,28 @@
     <p class="sub">건물 안 엘리베이터까지 포함해 길을 찾습니다</p>
     <div class="demo">⚠️ 프로토타입이에요. 건물 위치는 OpenStreetMap 기준이고, 출입구 위치와 시간은 <b>추정값</b>이에요. 🚧 공사 구간은 예시예요.</div>
 
-    <label class="f">출발</label>
+    <!-- 출발·도착: 검색 입력칸 (고른 값은 숨겨진 select#from/#to에 저장) -->
+    <label class="f" for="fromQ">출발</label>
     <div class="row">
-      <select id="from"></select>
+      <div class="combo">
+        <input id="fromQ" type="search" placeholder="출발지 검색 (예: 청룡연못)" autocomplete="off" enterkeyhint="search">
+        <div class="sug" id="fromSug" role="listbox" hidden></div>
+      </div>
       <button class="btn" id="gpsBtn" title="GPS로 현재 위치에서 출발">📍</button>
       <button class="btn" id="photoBtn" title="사진으로 현재 위치 찾기">📷</button>
     </div>
+    <select id="from" hidden></select>
     <input type="file" id="photoInput" accept="image/*" capture="environment" hidden>
 
-    <label class="f">도착</label>
+    <label class="f" for="toQ">도착</label>
     <div class="row">
-      <select id="to"></select>
+      <div class="combo">
+        <input id="toQ" type="search" placeholder="도착지 검색 (예: B413, 식당, 303관)" autocomplete="off" enterkeyhint="search">
+        <div class="sug" id="toSug" role="listbox" hidden></div>
+      </div>
       <button class="btn" id="swapBtn" title="출발·도착 바꾸기">⇅</button>
     </div>
+    <select id="to" hidden></select>
 
     <label class="f">지금 내 상태</label>
     <div class="profiles" id="profiles"></div>
