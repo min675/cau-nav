@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>중앙대 길찾기</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  :root {
+    --bg: #f5f6f8; --panel: #ffffff; --text: #1d2330; --muted: #667085; --line: #e3e6ec;
+    --accent: #1f5bd8; --accent-soft: #e6eefc; --route: #1f5bd8;
+    --warn: #e8770e; --warn-soft: #fff1e3; --room: #f1f3f7; --corridor: #ffffff; --wall: #9aa3b2;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { background: var(--bg); color: var(--text); font-family: "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; font-size: 15px; }
+  .app { display: flex; height: 100vh; }
+  aside { width: 360px; flex-shrink: 0; background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto; padding: 16px; }
+  main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  h1 { font-size: 19px; margin: 0 0 4px; }
+  .sub { color: var(--muted); font-size: 13px; margin: 0 0 14px; }
+  .demo { background: var(--warn-soft); color: #8a4505; border-radius: 8px; padding: 8px 10px; font-size: 12.5px; margin-bottom: 14px; }
+  label.f { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 4px; }
+  select, button { font: inherit; }
+  select { width: 100%; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text); }
+  .row { display: flex; gap: 6px; align-items: center; }
+  .row select { flex: 1; }
+  .btn { border: 1px solid var(--line); background: var(--panel); color: var(--text); padding: 9px 12px; border-radius: 8px; cursor: pointer; white-space: nowrap; }
+  .btn:hover { background: var(--bg); }
+  .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); width: 100%; margin-top: 14px; font-weight: 600; }
+  .profiles { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .profiles button { text-align: left; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); cursor: pointer; color: var(--text); }
+  .profiles button b { display: block; font-size: 14px; }
+  .profiles button span { font-size: 11.5px; color: var(--muted); }
+  .profiles button.on { border-color: var(--accent); background: var(--accent-soft); }
+  .result { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 12px; }
+  .summary { font-size: 14px; margin-bottom: 8px; }
+  .summary b { font-size: 18px; }
+  ol.steps { list-style: none; padding: 0; margin: 0; }
+  ol.steps li { display: flex; gap: 10px; padding: 9px 8px; border-radius: 8px; cursor: pointer; }
+  ol.steps li:hover, ol.steps li.on { background: var(--accent-soft); }
+  ol.steps .ic { width: 26px; text-align: center; font-size: 17px; }
+  ol.steps .t { font-size: 14px; }
+  ol.steps .m { font-size: 12px; color: var(--muted); }
+  .err { color: #b42318; font-size: 14px; }
+  .tabs { display: flex; gap: 4px; padding: 8px; overflow-x: auto; background: var(--panel); border-bottom: 1px solid var(--line); flex-shrink: 0; }
+  .tabs button { flex-shrink: 0; border: 1px solid var(--line); background: var(--panel); color: var(--text); padding: 6px 10px; border-radius: 999px; cursor: pointer; font-size: 13px; position: relative; }
+  .tabs button.on { background: var(--text); color: var(--panel); border-color: var(--text); }
+  .tabs button.used::after { content: ""; position: absolute; top: 2px; right: 2px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+  .tabs .sep { width: 1px; background: var(--line); margin: 2px 4px; flex-shrink: 0; }
+  .view { flex: 1; position: relative; min-height: 0; }
+  #map, #floor { position: absolute; inset: 0; }
+  #floor { display: none; flex-direction: column; background: var(--bg); overflow: auto; padding-bottom: 44px; }
+  #floor svg { flex: 1; width: 100%; min-height: 0; min-width: 560px; }
+  .floorhead { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 12px 0; font-size: 14px; }
+  .floorhead .tag { font-size: 12px; color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; }
+  .floorhead .tag.warn { color: #8a4505; background: var(--warn-soft); border-color: #f3c99c; }
+  .floorhead a { font-size: 12.5px; color: var(--accent); }
+  .legend { position: absolute; left: 10px; bottom: 10px; z-index: 500; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 12px; display: flex; gap: 12px; flex-wrap: wrap; max-width: calc(100% - 20px); }
+  .legend i { display: inline-block; width: 18px; height: 0; border-top: 4px solid; vertical-align: middle; margin-right: 4px; }
+  .tools { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+  .modal { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: none; align-items: center; justify-content: center; z-index: 2000; padding: 16px; }
+  .modal.open { display: flex; }
+  .modal .box { background: var(--panel); border-radius: 12px; max-width: 420px; width: 100%; max-height: 90vh; overflow-y: auto; padding: 16px; }
+  .modal img { width: 100%; border-radius: 8px; margin: 8px 0; }
+  .modal .pick { display: block; width: 100%; text-align: left; margin-top: 6px; }
+  .cons-label { font-size: 13px; }
+  /* 첫 화면 (인사) */
+  #splash { position: fixed; inset: 0; z-index: 3000; background: linear-gradient(160deg, #e8f0ff 0%, #ffffff 60%); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; cursor: pointer; padding: 24px; text-align: center; transition: opacity .45s ease, visibility .45s; }
+  #splash.hide { opacity: 0; visibility: hidden; }
+  #splash .bubble { position: relative; background: #fff; border: 2px solid var(--accent); color: var(--text); border-radius: 18px; padding: 14px 20px; font-size: 18px; font-weight: 600; box-shadow: 0 4px 14px rgba(31,91,216,.15); animation: pop .5s ease-out both; max-width: 320px; }
+  #splash .bubble::after { content: ""; position: absolute; left: 50%; bottom: -12px; transform: translateX(-50%); border: 10px solid transparent; border-top-color: var(--accent); border-bottom: 0; }
+  #splash .mascot { width: min(240px, 55vw); height: min(240px, 55vw); display: flex; align-items: center; justify-content: center; transform-origin: 50% 90%; animation: wave 1.6s ease-in-out infinite; }
+  #splash .mascot img { max-width: 100%; max-height: 100%; object-fit: contain; }
+  #splash .mascot .fallback { font-size: min(150px, 38vw); line-height: 1; }
+  #splash h2 { margin: 0; font-size: 26px; color: var(--accent); }
+  #splash .tap { color: var(--muted); font-size: 15px; animation: blink 1.6s ease-in-out infinite; }
+  @keyframes wave { 0%,100% { transform: rotate(-4deg); } 50% { transform: rotate(4deg); } }
+  @keyframes pop { from { transform: scale(.6); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+  @keyframes blink { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
+  @media (prefers-reduced-motion: reduce) { #splash * { animation: none !important; } }
+  @media (max-width: 760px) {
+    .app { flex-direction: column; height: auto; min-height: 100vh; }
+    aside { width: 100%; border-right: 0; border-bottom: 1px solid var(--line); }
+    main { height: 75vh; }
+  }
+</style>
+</head>
+<body>
+<!-- 첫 화면: puang.png 파일이 폴더에 있으면 그 그림이, 없으면 임시 그림(👋)이 나옵니다 -->
+<div id="splash" role="button" tabindex="0" aria-label="화면을 눌러 길찾기 시작">
+  <div class="bubble">안녕하세요! 어디로 가볼까요?</div>
+  <div class="mascot">
+    <img src="puang.png" alt="푸앙이" onerror="this.outerHTML='<span class=&quot;fallback&quot;>🙋</span>'">
+  </div>
+  <h2>중앙대 길찾기</h2>
+  <div class="tap">화면을 눌러 시작하세요</div>
+</div>
+<div class="app">
+  <aside>
+    <h1>중앙대 길찾기</h1>
+    <p class="sub">건물 안 엘리베이터까지 포함해 길을 찾습니다</p>
+    <div class="demo">⚠️ 프로토타입이에요. 건물 위치는 OpenStreetMap 기준이고, 출입구 위치와 시간은 <b>추정값</b>이에요. 🚧 공사 구간은 예시예요.</div>
+
+    <label class="f">출발</label>
+    <div class="row">
+      <select id="from"></select>
+      <button class="btn" id="photoBtn" title="사진으로 현재 위치 찾기">📷</button>
+    </div>
+    <input type="file" id="photoInput" accept="image/*" capture="environment" hidden>
+
+    <label class="f">도착</label>
+    <div class="row">
+      <select id="to"></select>
+      <button class="btn" id="swapBtn" title="출발·도착 바꾸기">⇅</button>
+    </div>
+
+    <label class="f">지금 내 상태</label>
+    <div class="profiles" id="profiles"></div>
+
+    <button class="btn primary" id="goBtn">경로 찾기</button>
+
+    <div class="result" id="result" hidden></div>
+
+    <div class="tools">
+      <label><input type="checkbox" id="coordMode"> 좌표 확인 모드</label>
+      <div>켜고 외부 지도를 누르면 그 지점의 좌표가 나와요. 실제 건물 위치를 알려줄 때 써 주세요.</div>
+    </div>
+  </aside>
+
+  <main>
+    <div class="tabs" id="tabs"></div>
+    <div class="view">
+      <div id="map"></div>
+      <div id="floor"></div>
+      <div class="legend">
+        <span><i style="border-color:var(--route)"></i>추천 경로</span>
+        <span><i style="border-color:#8b95a7;border-top-style:dashed"></i>계단</span>
+        <span><i style="border-color:#b07a3b"></i>급경사</span>
+        <span><i style="border-color:var(--warn);border-top-style:dashed"></i>🚧 공사중</span>
+      </div>
+    </div>
+  </main>
+</div>
+
+<div class="modal" id="photoModal">
+  <div class="box">
+    <b>사진으로 위치 찾기</b>
+    <img id="photoPreview" alt="찍은 사진">
+    <div class="sub">사진 인식 기능은 다음 단계에서 연결할 예정이에요. 지금은 아래에서 현재 위치를 골라 주세요.</div>
+    <div id="photoPicks"></div>
+    <button class="btn pick" id="photoClose">닫기</button>
+  </div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="data.js"></script>
+<script src="app.js"></script>
+<script>
+  (function () {
+    const s = document.getElementById('splash');
+    const close = () => s.classList.add('hide');
+    s.addEventListener('click', close);
+    s.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') close(); });
+    s.focus();
+  })();
+</script>
+</body>
+</html>
