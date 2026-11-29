@@ -34,7 +34,16 @@
   .profiles button b { display: block; font-size: 14px; }
   .profiles button span { font-size: 11.5px; color: var(--muted); }
   .profiles button.on { border-color: var(--accent); background: var(--accent-soft); }
-  .result { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 12px; }
+  .result { margin-top: 12px; }
+  /* 경로 안내 화면 */
+  .routebar { display: flex; gap: 10px; align-items: center; padding: 4px 0 10px; border-bottom: 1px solid var(--line); }
+  .routebar .backBtn { width: 40px; height: 40px; padding: 0; font-size: 18px; flex-shrink: 0; }
+  .rb-txt { min-width: 0; font-size: 13.5px; line-height: 1.45; cursor: pointer; }
+  .rb-txt div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rb-txt .k { display: inline-block; width: 30px; color: var(--muted); font-size: 12px; }
+  .chips { display: flex; gap: 6px; overflow-x: auto; padding: 10px 0 2px; }
+  .chips button { flex-shrink: 0; border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 999px; padding: 7px 12px; font-size: 13px; cursor: pointer; }
+  .chips button.on { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
   .summary { font-size: 14px; margin-bottom: 8px; }
   .summary b { font-size: 18px; }
   ol.steps { list-style: none; padding: 0; margin: 0; }
@@ -106,12 +115,25 @@
   /* 평면도 크게 보기 버튼 */
   .floorhead .zoomBtn { margin-left: auto; font-size: 12.5px; padding: 6px 10px; }
   #floor.big svg { min-width: 1000px; }
-  /* 휴대폰 화면 (기본 사용 환경): 지도·평면도를 위에 고정, 입력·안내는 그 아래에서 스크롤 */
+  .sheet-handle { display: none; }
+  /* 휴대폰 화면 (기본 사용 환경): 지도·평면도는 화면 전체, 입력·안내는 아래에서 올라오는 패널(시트)
+     --sheet = 패널 높이. 끌어서 높이를 바꾸고, 화살표 버튼으로 아예 숨길 수 있음 (app.js의 setSheet) */
   @media (max-width: 760px) {
-    .app { flex-direction: column; height: auto; min-height: 100vh; }
-    main { order: -1; flex: none; height: 46vh; height: 46dvh; position: sticky; top: 0; z-index: 1000; border-bottom: 1px solid var(--line); box-shadow: 0 2px 8px rgba(0,0,0,.08); }
-    aside { width: 100%; border-right: 0; overflow: visible; padding-bottom: 40vh; }
-    #result { scroll-margin-top: calc(46vh + 8px); scroll-margin-top: calc(46dvh + 8px); }
+    :root { --sheet: 55vh; }
+    .app { display: block; height: auto; }
+    main { position: fixed; inset: 0; height: 100vh; height: 100dvh; z-index: 1; }
+    aside { position: fixed; left: 0; right: 0; bottom: 0; width: auto; height: var(--sheet); z-index: 1100; border: 0; border-radius: 16px 16px 0 0; box-shadow: 0 -4px 18px rgba(0,0,0,.16); overflow-y: auto; overscroll-behavior: contain; padding: 0 16px 28px; transition: height .25s ease; }
+    aside.dragging { transition: none; }
+    .sheet-handle { display: flex; position: sticky; top: 0; z-index: 5; height: 46px; margin: 0 -16px 6px; align-items: center; justify-content: center; background: var(--panel); border-radius: 16px 16px 0 0; touch-action: none; cursor: grab; }
+    .sheet-handle .grip { width: 42px; height: 5px; border-radius: 3px; background: #cfd4dc; }
+    .sheet-handle .sheet-title { display: none; position: absolute; left: 16px; font-size: 14px; font-weight: 600; color: var(--text); }
+    #sheetToggle { position: absolute; right: 10px; top: 5px; width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--line); background: var(--panel); color: var(--text); font-size: 15px; cursor: pointer; }
+    body.sheet-hidden aside { overflow: hidden; }
+    body.sheet-hidden .sheet-handle .sheet-title { display: block; }
+    /* 지도 아래쪽 버튼·출처·범례·평면도가 패널에 가리지 않게 패널 높이만큼 올림 */
+    .leaflet-bottom { bottom: var(--sheet); }
+    .legend { bottom: calc(var(--sheet) + 26px); }
+    #floor { padding-bottom: calc(var(--sheet) + 50px); }
     h1 { font-size: 18px; }
     .sub { margin-bottom: 10px; }
     .demo { font-size: 12px; padding: 6px 9px; margin-bottom: 8px; }
@@ -122,6 +144,9 @@
     .legend { font-size: 11px; gap: 8px; padding: 4px 8px; }
     .leaflet-touch .leaflet-bar a { width: 40px; height: 40px; line-height: 40px; font-size: 22px; }
     ol.steps li { padding: 11px 8px; }
+    /* 설정 화면: "경로 찾기" 버튼은 패널 아래쪽에 항상 보이게 고정 */
+    #goBtn { position: sticky; bottom: 10px; z-index: 4; box-shadow: 0 0 0 10px var(--panel), 0 -6px 14px 6px rgba(255,255,255,.9); }
+    .sub { display: none; }
   }
 </style>
 </head>
@@ -136,7 +161,15 @@
   <div class="tap">화면을 눌러 시작하세요</div>
 </div>
 <div class="app">
-  <aside>
+  <aside id="sheet">
+    <!-- 휴대폰에서만 보이는 패널 손잡이: 끌어서 높이 조절, 화살표로 숨기기/펼치기 -->
+    <div class="sheet-handle" id="sheetHandle">
+      <span class="sheet-title" id="sheetTitle">출발·도착 설정</span>
+      <span class="grip"></span>
+      <button type="button" id="sheetToggle" aria-label="패널 숨기기">▼</button>
+    </div>
+    <!-- 화면 1: 출발·도착 설정 -->
+    <div id="planView">
     <h1>중앙대 길찾기</h1>
     <p class="sub">건물 안 엘리베이터까지 포함해 길을 찾습니다</p>
     <div class="demo">⚠️ 프로토타입이에요. 건물 위치는 OpenStreetMap 기준이고, 출입구 위치와 시간은 <b>추정값</b>이에요. 🚧 공사 구간은 예시예요.</div>
@@ -159,8 +192,6 @@
 
     <button class="btn primary" id="goBtn">경로 찾기</button>
 
-    <div class="result" id="result" hidden></div>
-
     <!-- 관리용 기능 (주소 끝에 ?admin 을 붙여야 보임) -->
     <div class="tools admin">
       <label><input type="checkbox" id="consMode"> 🚧 공사 구간 편집</label>
@@ -169,6 +200,17 @@
     <div class="tools admin">
       <label><input type="checkbox" id="coordMode"> 좌표 확인 모드</label>
       <div>켜고 외부 지도를 누르면 그 지점의 좌표가 나와요. 실제 건물 위치를 알려줄 때 써 주세요.</div>
+    </div>
+    </div>
+
+    <!-- 화면 2: 경로 안내 (경로 찾기를 누르면 나옴) -->
+    <div id="routeView" hidden>
+      <div class="routebar">
+        <button type="button" class="btn backBtn" id="editBtn" aria-label="출발·도착 다시 설정">←</button>
+        <div class="rb-txt" id="routeText"></div>
+      </div>
+      <div class="chips" id="profileChips"></div>
+      <div class="result" id="result" hidden></div>
     </div>
   </aside>
 

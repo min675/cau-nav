@@ -103,13 +103,30 @@
   fillSelect($('to'), '310:1:H');
   $('swapBtn').onclick = () => { const f = $('from').value; $('from').value = $('to').value; $('to').value = f; };
 
-  $('profiles').innerHTML = Object.entries(PROFILES).map(([k, p]) => `<button data-k="${k}" class="${k === profile ? 'on' : ''}"><b>${p.label}</b><span>${p.desc}</span></button>`).join('');
-  $('profiles').onclick = (ev) => {
+  // 사용자 상태: 설정 화면에는 큰 버튼, 경로 안내 화면에는 작은 칩(바로 바꿔서 다시 찾기)
+  function renderProfiles() {
+    $('profiles').innerHTML = Object.entries(PROFILES).map(([k, p]) => `<button data-k="${k}" class="${k === profile ? 'on' : ''}"><b>${p.label}</b><span>${p.desc}</span></button>`).join('');
+    $('profileChips').innerHTML = Object.entries(PROFILES).map(([k, p]) => `<button data-k="${k}" class="${k === profile ? 'on' : ''}">${p.label}</button>`).join('');
+  }
+  const pickProfile = (ev) => {
     const b = ev.target.closest('button'); if (!b) return;
     profile = b.dataset.k;
-    [...$('profiles').children].forEach((x) => x.classList.toggle('on', x === b));
-    if (current) run();
+    renderProfiles();
+    if (!$('routeView').hidden) run();
   };
+  $('profiles').onclick = pickProfile;
+  $('profileChips').onclick = pickProfile;
+  renderProfiles();
+
+  // 화면 전환: 'plan' = 출발·도착 설정, 'route' = 경로 안내
+  function showView(v) {
+    $('planView').hidden = v !== 'plan';
+    $('routeView').hidden = v !== 'route';
+    $('sheetTitle').textContent = v === 'plan' ? '출발·도착 설정' : '경로 안내';
+    $('sheet').scrollTop = 0;
+  }
+  $('editBtn').onclick = () => showView('plan');
+  $('routeText').onclick = () => showView('plan');
 
   // ---------------- 화면: 층 탭 ----------------
   let shownLevel = 'out', current = null, activeStep = -1;
@@ -499,6 +516,7 @@
   function run() {
     const from = $('from').value, to = $('to').value, box = $('result');
     box.hidden = false;
+    $('routeText').innerHTML = `<div><span class="k">출발</span>${nodes[from].name}</div><div><span class="k">도착</span>${nodes[to].name}</div>`;
     if (from === to) { box.innerHTML = '<div class="err">출발지와 도착지가 같아요.</div>'; return; }
     const route = findRoute(from, to, PROFILES[profile].cost);
     if (!route) {
@@ -520,6 +538,7 @@
       ${skipped ? `<div class="cons-label" style="margin-top:8px;color:var(--warn)">🚧 공사 구간은 피해서 안내했어요: ${skipped}</div>` : ''}`;
     box.querySelectorAll('li').forEach((li) => li.onclick = () => {
       if (li.dataset.i === 'end') { activeStep = -1; show(nodes[to].level); return; }
+      if (isPhone() && sheetState === 'full') setSheet('half'); // 지도가 보이도록
       activeStep = +li.dataset.i;
       box.querySelectorAll('li').forEach((x) => x.classList.toggle('on', x === li));
       show(steps[activeStep].level);
@@ -527,14 +546,62 @@
     show(nodes[from].level);
     if (nodes[from].level === 'out') {
       const pts = route.path.map((id) => nodes[id]).filter((n) => n.level === 'out').map((n) => [n.lat, n.lng]);
-      if (pts.length > 1) map.fitBounds(pts, { padding: [40, 40] });
+      // 휴대폰에서는 아래 패널에 가리지 않는 부분에 경로가 다 들어오게
+      if (pts.length > 1) map.fitBounds(pts, isPhone() ? { paddingTopLeft: [30, 30], paddingBottomRight: [30, sheetPx(sheetState) + 30] } : { padding: [40, 40] });
     }
   }
   $('goBtn').onclick = () => {
+    if (isPhone()) setSheet('half');
+    showView('route'); // 경로 안내 화면으로 넘어감 (← 버튼으로 설정 화면에 돌아감)
     run();
-    // 휴대폰: 위에 고정된 지도 바로 아래로 안내 목록이 오도록 스크롤
-    if (isPhone()) $('result').scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
+
+  // ---------------- 휴대폰 아래 패널(시트) ----------------
+  // 높이 단계: 숨김(손잡이만) / 낮게 / 중간 / 높게. 손잡이를 끌면 가장 가까운 단계로 맞춰짐
+  const SHEET_RATIO = { low: 0.3, half: 0.55, full: 0.88 };
+  const HIDDEN_PX = 46;
+  let sheetState = 'half', lastOpen = 'half';
+  const sheetPx = (st) => (st === 'hidden' ? HIDDEN_PX : Math.round(innerHeight * SHEET_RATIO[st]));
+  function setSheet(st, px) {
+    sheetState = st;
+    if (st !== 'hidden') lastOpen = st;
+    document.documentElement.style.setProperty('--sheet', (px != null ? px : sheetPx(st)) + 'px');
+    document.body.classList.toggle('sheet-hidden', st === 'hidden');
+    $('sheetToggle').textContent = st === 'hidden' ? '▲' : '▼';
+    $('sheetToggle').setAttribute('aria-label', st === 'hidden' ? '패널 펼치기' : '패널 숨기기');
+    if (st === 'hidden') $('sheet').scrollTop = 0;
+  }
+  $('sheetToggle').onclick = (ev) => { ev.stopPropagation(); setSheet(sheetState === 'hidden' ? lastOpen : 'hidden'); };
+  (function dragSheet() {
+    const h = $('sheetHandle');
+    let y0 = null, hgt0 = 0, moved = false;
+    h.addEventListener('pointerdown', (ev) => {
+      if (ev.target.closest('#sheetToggle')) return;
+      y0 = ev.clientY; hgt0 = $('sheet').getBoundingClientRect().height; moved = false;
+      $('sheet').classList.add('dragging'); h.setPointerCapture(ev.pointerId);
+    });
+    h.addEventListener('pointermove', (ev) => {
+      if (y0 == null) return;
+      const d = y0 - ev.clientY;
+      if (Math.abs(d) > 4) moved = true;
+      const px = Math.max(HIDDEN_PX, Math.min(innerHeight * 0.92, hgt0 + d));
+      document.documentElement.style.setProperty('--sheet', px + 'px');
+    });
+    const end = () => {
+      if (y0 == null) return;
+      y0 = null; $('sheet').classList.remove('dragging');
+      const cur = $('sheet').getBoundingClientRect().height;
+      if (!moved) { setSheet(sheetState === 'hidden' ? lastOpen : sheetState); return; } // 그냥 누르면: 숨김이면 펼치기
+      let best = 'hidden', bd = Infinity;
+      ['hidden', 'low', 'half', 'full'].forEach((st) => { const dd = Math.abs(sheetPx(st) - cur); if (dd < bd) { bd = dd; best = st; } });
+      setSheet(best);
+    };
+    h.addEventListener('pointerup', end); h.addEventListener('pointercancel', end);
+  })();
+  addEventListener('resize', () => setSheet(sheetState));
+  setSheet('half');
+  // 휴대폰: 처음 지도 가운데(캠퍼스)가 패널에 가리지 않게, 패널 위 보이는 부분의 가운데로 옮김
+  if (isPhone()) map.panBy([0, sheetPx('half') / 2], { animate: false });
 
   // ---------------- 사진으로 위치 찾기 (자리만 마련) ----------------
   $('photoBtn').onclick = () => $('photoInput').click();
