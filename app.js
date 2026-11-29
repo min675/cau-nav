@@ -257,7 +257,33 @@
   // ---------------- 외부 지도 (Leaflet) ----------------
   // 캠퍼스 밖으로 너무 멀리 나가지 않도록 범위 제한
   const campusBounds = L.latLngBounds(campus);
-  const map = L.map('map', { zoomControl: true, minZoom: 16, maxBounds: campusBounds.pad(0.6), maxBoundsViscosity: 0.8 }).setView(center, 18);
+  // rotate: 두 손가락으로 지도 돌리기 (leaflet-rotate, 컴퓨터는 Shift + 끌기).
+  // 플러그인 기본 나침반 버튼은 누를 때마다 상태가 3가지로 바뀌어 헷갈려서 끄고, 아래 northCtl을 씀
+  const map = L.map('map', {
+    zoomControl: true, minZoom: 16, maxBounds: campusBounds.pad(0.6), maxBoundsViscosity: 0.8,
+    rotate: true, touchRotate: true, shiftKeyRotate: true, bearing: 0, rotateControl: false,
+  }).setView(center, 18);
+  // 나침반 버튼: 지도가 돌아가 있을 때만 보임. 빨간 바늘이 북쪽, 누르면 북쪽이 다시 위로
+  const northCtl = L.control({ position: 'topleft' });
+  northCtl.onAdd = () => {
+    const d = L.DomUtil.create('div', 'leaflet-bar north-ctl');
+    d.innerHTML = '<a href="#" role="button" title="북쪽을 위로" aria-label="북쪽을 위로"><svg viewBox="0 0 24 24" width="24" height="24"><path d="M12 2l5 10H7z" fill="#d92d20"/><path d="M12 22l5-10H7z" fill="#98a2b3"/></svg></a>';
+    L.DomEvent.disableClickPropagation(d);
+    d.querySelector('a').onclick = (ev) => { ev.preventDefault(); map.setBearing(0); };
+    return d;
+  };
+  northCtl.addTo(map);
+  function syncNorth() {
+    const d = northCtl.getContainer(), b = map.getBearing ? map.getBearing() : 0;
+    const off = Math.abs(((b + 540) % 360) - 180) < 0.5;
+    d.style.display = off ? 'none' : '';
+    if (off) return;
+    // 화면에서 북쪽이 어느 방향인지 직접 재서 바늘을 돌림
+    const c = map.getSize().divideBy(2), a = map.containerPointToLatLng(c);
+    const n = map.latLngToContainerPoint([a.lat + 0.001, a.lng]);
+    d.querySelector('svg').style.transform = `rotate(${(Math.atan2(n.x - c.x, c.y - n.y) * 180) / Math.PI}deg)`;
+  }
+  map.on('rotate', syncNorth); syncNorth();
   // 지도 배경: OpenFreeMap(키 필요 없음) 벡터 지도를 부드러운 색으로 바꿔서 사용.
   // 불러오지 못하면 기존 OpenStreetMap 그림 지도로 대신함
   const osmFallback = () => L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
@@ -339,14 +365,29 @@
     return '#' + c.map((v) => Math.round(v + (to - v) * k).toString(16).padStart(2, '0')).join('');
   };
   // ring: 윤곽, floorsN: 층 수, col: 색, roofK: 지붕을 흰색 쪽으로 섞는 정도, holes: 안뜰 윤곽 목록. 지붕 다각형을 돌려줌
+  // 지도를 돌려도 건물이 항상 "화면 위쪽"으로 솟아 보이도록, 화면 위·오른쪽이 실제로 어느 방향인지 계산
+  // (값은 위도 1도 길이 기준. 경도 쪽은 k = cos(위도)로 나눠서 실제 거리를 맞춤)
+  let V = { u: [1, 0], r: [0, 1], k: Math.cos((center[0] * Math.PI) / 180) };
+  function viewVec() {
+    const c = map.getSize().divideBy(2), a = map.containerPointToLatLng(c);
+    const k = Math.cos((a.lat * Math.PI) / 180);
+    const unit = (p) => { const dl = p.lat - a.lat, dn = (p.lng - a.lng) * k, len = Math.hypot(dl, dn) || 1; return [dl / len, dn / len]; };
+    return { u: unit(map.containerPointToLatLng(c.subtract([0, 100]))), r: unit(map.containerPointToLatLng(c.add([100, 0]))), k };
+  }
+  const mv = (p, a, b) => [p[0] + a * V.u[0] + b * V.r[0], p[1] + (a * V.u[1] + b * V.r[1]) / V.k]; // 화면 위로 a, 오른쪽으로 b만큼
+  const depth = (p) => p[0] * V.u[0] + p[1] * V.k * V.u[1]; // 클수록 화면 위쪽(먼 쪽)
+  // 새로 만드는 판은 지도와 같이 돌아가는 판(rotatePane) 안에 넣어야 함 (leaflet-rotate). 없으면 기본 위치
+  map.createPane('blocks', map._rotatePane).style.zIndex = 390; // 건물은 길·경로 선보다 아래 판에 (다시 그려도 경로를 덮지 않게)
+  const blockLayer = L.layerGroup().addTo(map);
   function drawBlock(ring, floorsN, col, roofK, holes = []) {
-    const up = 0.00003 + 0.0000035 * floorsN; // 지붕을 위(북쪽)로 올린 만큼 = 높이 느낌 (붙어 있는 건물끼리 덜 겹치게 낮게)
-    L.polygon(ring.map(([la, ln]) => [la - up * 0.3, ln + up * 0.7]), { stroke: false, fillColor: '#000', fillOpacity: 0.09, interactive: false }).addTo(map);
-    const sides = ring.map((p, i) => { const q = ring[(i + 1) % ring.length]; return [p, q, [q[0] + up, q[1]], [p[0] + up, p[1]]]; })
-      .sort((s1, s2) => (s2[0][0] + s2[1][0]) - (s1[0][0] + s1[1][0])) // 먼 면(북쪽)부터
-      .map((sd) => L.polygon(sd, { interactive: false, weight: 0.6, fillOpacity: 0.95 }).addTo(map));
-    const lift = (r) => r.map(([la, ln]) => [la + up, ln]);
-    const roof = L.polygon([lift(ring), ...holes.map(lift)], { weight: 1.2, fillOpacity: 1 }).addTo(map);
+    const up = 0.00003 + 0.0000035 * floorsN; // 지붕을 화면 위쪽으로 올린 만큼 = 높이 느낌 (붙어 있는 건물끼리 덜 겹치게 낮게)
+    const o = { pane: 'blocks' };
+    L.polygon(ring.map((p) => mv(p, -up * 0.3, up * 0.55)), { ...o, stroke: false, fillColor: '#000', fillOpacity: 0.09, interactive: false }).addTo(blockLayer);
+    const sides = ring.map((p, i) => { const q = ring[(i + 1) % ring.length]; return [p, q, mv(q, up, 0), mv(p, up, 0)]; })
+      .sort((s1, s2) => (depth(s2[0]) + depth(s2[1])) - (depth(s1[0]) + depth(s1[1]))) // 먼 면(화면 위쪽)부터
+      .map((sd) => L.polygon(sd, { ...o, interactive: false, weight: 0.6, fillOpacity: 0.95 }).addTo(blockLayer));
+    const lift = (r) => r.map((p) => mv(p, up, 0));
+    const roof = L.polygon([lift(ring), ...holes.map(lift)], { ...o, weight: 1.2, fillOpacity: 1 }).addTo(blockLayer);
     roof.sides = sides;
     tone(roof, col, roofK);
     return roof;
@@ -378,9 +419,24 @@
       poly.on('click', () => { if (!$('coordMode').checked && !$('consMode').checked) show(`${b.id}:${b.levels[0]}`); });
     },
   }));
-  const southEdge = (bk) => Math.min(...bk.ring.map((p) => p[0]));
-  blocks.sort((a, b) => southEdge(b) - southEdge(a))
-    .forEach((bk) => bk.done(drawBlock(bk.ring, bk.n, bk.col, bk.roofK, bk.holes)));
+  // 화면 아래쪽 끝이 먼(위쪽) 건물부터 그림. 지도를 돌리면 방향이 바뀌므로 다시 그림
+  const nearEdge = (bk) => Math.min(...bk.ring.map(depth));
+  let drawnBearing = null;
+  function drawBlocks() {
+    V = viewVec(); drawnBearing = map.getBearing ? map.getBearing() : 0;
+    blockLayer.clearLayers();
+    blocks.sort((a, b) => nearEdge(b) - nearEdge(a))
+      .forEach((bk) => bk.done(drawBlock(bk.ring, bk.n, bk.col, bk.roofK, bk.holes)));
+  }
+  drawBlocks();
+  let rotT = null;
+  map.on('rotate', () => {
+    clearTimeout(rotT);
+    rotT = setTimeout(() => {
+      const d = Math.abs(((map.getBearing() - drawnBearing + 540) % 360) - 180);
+      if (d > 1) { drawBlocks(); paintMain(); }
+    }, 120); // 돌리는 동안은 잠시 그대로, 멈추면 다시 그림
+  });
   function paintMain() {
     const used = current ? new Set(current.route.path.map((id) => nodes[id].level.split(':')[0])) : null;
     buildings.forEach((b) => {
@@ -396,7 +452,7 @@
   // 외부 길 (공사 상태가 바뀌면 다시 그림)
   const baseLayer = L.layerGroup().addTo(map);
   const routeLayer = L.layerGroup().addTo(map);
-  map.createPane('hit').style.zIndex = 650; // 편집 모드에서 길을 누르기 쉽게 하는 투명한 굵은 선
+  map.createPane('hit', map._rotatePane).style.zIndex = 650; // 편집 모드에서 길을 누르기 쉽게 하는 투명한 굵은 선
   const hitLayer = L.layerGroup().addTo(map);
   function drawBase() {
     baseLayer.clearLayers(); hitLayer.clearLayers();
@@ -631,6 +687,23 @@
     return s + '</svg>';
   }
 
+  // 점들이 화면(패널에 가리지 않는 부분)에 다 들어오게 지도 맞추기.
+  // 지도가 돌아가 있으면 Leaflet 기본 fitBounds가 어긋나서, 화면 좌표로 직접 계산
+  function fitPts(pts, opt) {
+    const bearing = map.getBearing ? map.getBearing() : 0;
+    if (!bearing) { map.fitBounds(pts, opt); return; }
+    const tl = L.point(opt.paddingTopLeft || opt.padding || [0, 0]), br = L.point(opt.paddingBottomRight || opt.padding || [0, 0]);
+    const size = map.getSize(), z = map.getZoom();
+    const cps = pts.map((p) => map.latLngToContainerPoint(p));
+    const b = L.bounds(cps), w = Math.max(b.max.x - b.min.x, 1), h = Math.max(b.max.y - b.min.y, 1);
+    const s = Math.min((size.x - tl.x - br.x) / w, (size.y - tl.y - br.y) / h);
+    const nz = Math.max(map.getMinZoom(), Math.min(opt.maxZoom || map.getMaxZoom(), z + Math.log2(s)));
+    map.setView(map.containerPointToLatLng(b.getCenter()), nz, { animate: false });
+    // 화면 가운데 C에 온 경로 중심을, 보이는 부분의 가운데 P로 옮김
+    const C = size.divideBy(2), P = tl.add(size.subtract(br)).divideBy(2);
+    map.setView(map.containerPointToLatLng(C.multiplyBy(2).subtract(P)), nz, { animate: false });
+  }
+
   // ---------------- 경로 찾기 ----------------
   function run() {
     const from = $('from').value, to = $('to').value, box = $('result');
@@ -668,7 +741,7 @@
     if (nodes[from].level === 'out') {
       const pts = route.path.map((id) => nodes[id]).filter((n) => n.level === 'out').map((n) => [n.lat, n.lng]);
       // 휴대폰에서는 아래 패널에 가리지 않는 부분에 경로가 다 들어오게
-      if (pts.length > 1) map.fitBounds(pts, isPhone() ? { paddingTopLeft: [30, 30], paddingBottomRight: [30, sheetPx(sheetState) + 30] } : { padding: [40, 40] });
+      if (pts.length > 1) fitPts(pts, isPhone() ? { paddingTopLeft: [30, 30], paddingBottomRight: [30, sheetPx(sheetState) + 30] } : { padding: [40, 40] });
     }
   }
   $('goBtn').onclick = () => {
@@ -716,7 +789,7 @@
     if (lv === 'out') {
       const pts = (end ? [E.id] : st.nodes).map((id) => nodes[id]).filter((n) => n.level === 'out').map((n) => [n.lat, n.lng]);
       const pad = isPhone() ? { paddingTopLeft: [40, 60], paddingBottomRight: [40, sheetPx(sheetState) + 40] } : { padding: [60, 60] };
-      if (pts.length) map.fitBounds(pts, { ...pad, maxZoom: 18 });
+      if (pts.length) fitPts(pts, { ...pad, maxZoom: 18 });
     }
   }
   function stopGuide() {
@@ -816,7 +889,7 @@
   // 건물 안에서는 GPS가 부정확하고 층도 알 수 없으므로 바깥에 있을 때를 기준으로 함.
   const GPS_ID = 'gps';
   let gpsWatch = null, gpsDot = null, gpsRing = null, gpsFirst = true, gpsWantFrom = false, gpsLastRun = null, toastTimer = null;
-  map.createPane('gpsPane').style.zIndex = 640;
+  map.createPane('gpsPane', map._rotatePane).style.zIndex = 640;
   const distM = (p, q) => {
     const r = (d) => (d * Math.PI) / 180, dLat = r(q.lat - p.lat), dLng = r(q.lng - p.lng);
     const h = Math.sin(dLat / 2) ** 2 + Math.cos(r(p.lat)) * Math.cos(r(q.lat)) * Math.sin(dLng / 2) ** 2;
