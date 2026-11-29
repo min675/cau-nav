@@ -68,13 +68,13 @@
         const B = nodes[path[j + 1]];
         const t = es.slice(i, j + 1).reduce((s, x) => s + x.time, 0);
         const how = e.type === 'elevator' ? '엘리베이터로' : '계단으로';
-        steps.push({ icon: e.type === 'elevator' ? '🛗' : '🪜', text: `${how} ${levelLabel(A.level).split(' ')[1]} → ${levelLabel(B.level).split(' ')[1]}`, meta: `${levelLabel(B.level)} · 약 ${fmt(t)}`, level: B.level, nodes: path.slice(i, j + 2) });
+        steps.push({ i0: i, hint: e.type === 'elevator' ? '평면도의 🛗 표시가 엘리베이터예요' : '평면도의 🪜 표시가 계단이에요', icon: e.type === 'elevator' ? '🛗' : '🪜', text: `${how} ${levelLabel(A.level).split(' ')[1]} → ${levelLabel(B.level).split(' ')[1]}`, meta: `${levelLabel(B.level)} · 약 ${fmt(t)}`, level: B.level, nodes: path.slice(i, j + 2) });
         i = j + 1;
       } else if (e.type === 'door') {
         const B = nodes[path[i + 1]];
         const goingIn = B.level !== 'out';
         const doorNode = goingIn ? B : A;
-        steps.push({ icon: '🚪', text: goingIn ? `${doorNode.name}로 들어가기` : `${doorNode.name}로 나가기`, meta: '', level: B.level, nodes: [path[i], path[i + 1]] });
+        steps.push({ i0: i, hint: '🚪 표시가 출입구예요',icon: '🚪', text: goingIn ? `${doorNode.name}로 들어가기` : `${doorNode.name}로 나가기`, meta: '', level: B.level, nodes: [path[i], path[i + 1]] });
         i++;
       } else {
         let j = i;
@@ -84,7 +84,7 @@
         const notes = [];
         if (seg.some((x) => x.type === 'stairs')) notes.push('계단 포함');
         if (seg.some((x) => x.steep)) notes.push('오르막 포함');
-        steps.push({ icon: A.level === 'out' ? '🚶' : '➡️', text: `${B.name}까지 이동`, meta: `${levelLabel(A.level)} · 약 ${fmt(t)}${notes.length ? ' · ' + notes.join(', ') : ''}`, level: A.level, nodes: path.slice(i, j + 2) });
+        steps.push({ i0: i, hint: A.level === 'out' ? '지도의 굵은 파란 선을 따라가세요' : '평면도의 파란 선을 따라가세요', icon: A.level === 'out' ? '🚶' : '➡️', text: `${B.name}까지 이동`, meta: `${levelLabel(A.level)} · 약 ${fmt(t)}${notes.length ? ' · ' + notes.join(', ') : ''}`, level: A.level, nodes: path.slice(i, j + 2) });
         i = j + 1;
       }
     }
@@ -231,7 +231,9 @@
   function showView(v) {
     $('planView').hidden = v !== 'plan';
     $('routeView').hidden = v !== 'route';
-    $('sheetTitle').textContent = v === 'plan' ? '출발·도착 설정' : '경로 안내';
+    $('guideView').hidden = v !== 'guide';
+    $('sheetTitle').textContent = { plan: '출발·도착 설정', route: '경로 안내', guide: '한 단계씩 안내' }[v];
+    document.body.classList.toggle('guiding', v === 'guide');
     $('sheet').scrollTop = 0;
   }
   $('editBtn').onclick = () => showView('plan');
@@ -441,9 +443,12 @@
       const A = nodes[route.path[i]], B = nodes[route.path[i + 1]];
       if (A.level === 'out' && B.level === 'out') {
         const hi = activeStep >= 0 && current.steps[activeStep].nodes.includes(A.id) && current.steps[activeStep].nodes.includes(B.id);
-        L.polyline([[A.lat, A.lng], [B.lat, B.lng]], { color: '#1f5bd8', weight: hi ? 9 : 7, opacity: hi ? 1 : 0.85 }).addTo(routeLayer);
+        L.polyline([[A.lat, A.lng], [B.lat, B.lng]], { color: '#1f5bd8', weight: hi ? 9 : 7, opacity: hi ? 1 : activeStep >= 0 ? 0.35 : 0.85 }).addTo(routeLayer);
       }
     }
+    // 한 단계씩 안내: 이번 단계 시작 지점에 "지금 여기" 표시
+    const here = guideHere();
+    if (here && here.level === 'out') L.marker([here.lat, here.lng], { icon: L.divIcon({ className: '', iconSize: [22, 22], iconAnchor: [11, 11], html: '<div class="here-dot"></div>' }), zIndexOffset: 1000 }).addTo(routeLayer);
     const S = nodes[route.path[0]], E = nodes[route.path[route.path.length - 1]];
     if (S.level === 'out') L.marker([S.lat, S.lng], { icon: pin('출발', '#12b76a') }).addTo(routeLayer);
     if (E.level === 'out') L.marker([E.lat, E.lng], { icon: pin('도착', '#d92d20') }).addTo(routeLayer);
@@ -517,9 +522,14 @@
       const sw = vw / 120, r = vw / 80;
       for (let i = 0; i < route.edges.length; i++) {
         const A = nodes[route.path[i]], B = nodes[route.path[i + 1]];
-        if (A.level === lv && B.level === lv)
-          s += `<line x1="${A.x}" y1="${A.y}" x2="${B.x}" y2="${B.y}" stroke="var(--route)" stroke-width="${sw}" stroke-linecap="round" opacity=".9"/>`;
+        if (A.level === lv && B.level === lv) {
+          const st = activeStep >= 0 ? current.steps[activeStep] : null;
+          const hi = st && st.nodes.includes(A.id) && st.nodes.includes(B.id);
+          s += `<line x1="${A.x}" y1="${A.y}" x2="${B.x}" y2="${B.y}" stroke="var(--route)" stroke-width="${hi ? sw * 1.5 : sw}" stroke-linecap="round" opacity="${!st || hi ? 0.9 : 0.3}"/>`;
+        }
       }
+      const here = guideHere();
+      if (here && here.level === lv) s += `<circle cx="${here.x}" cy="${here.y}" r="${r * 1.7}" fill="none" stroke="#f79009" stroke-width="${sw / 1.5}"/>` + textLines(here.x, here.y + r * 4.2, '지금 여기', fs * 1.2, '#b54708', 700);
       // 층 이동 지점
       route.edges.forEach((e, i) => {
         const A = nodes[route.path[i]], B = nodes[route.path[i + 1]];
@@ -641,10 +651,12 @@
     const skipped = [...new Set(edges.filter((e) => e.construction).map((e) => e.note))].join(', ');
     box.innerHTML = `
       <div class="summary"><b>약 ${fmt(route.time)}</b> · ${PROFILES[profile].label}<br><span class="m" style="color:var(--muted);font-size:13px">${tags}</span></div>
+      <button class="btn primary guideBtn" id="guideBtn" type="button">▶ 한 단계씩 안내 시작</button>
       <div class="profile"><div class="ph">경로 단면도 <span>옆에서 본 모습 · 높이는 대략</span></div>${profileSVG(route)}</div>
       <ol class="steps">${steps.map((st, i) => `<li data-i="${i}"><span class="ic">${st.icon}</span><div><div class="t">${st.text}</div><div class="m">${st.meta}</div></div></li>`).join('')}
         <li data-i="end"><span class="ic">🏁</span><div><div class="t">도착: ${nodes[to].name}</div></div></li></ol>
       ${skipped ? `<div class="cons-label" style="margin-top:8px;color:var(--warn)">🚧 공사 구간은 피해서 안내했어요: ${skipped}</div>` : ''}`;
+    $('guideBtn').onclick = () => startGuide(0);
     box.querySelectorAll('li').forEach((li) => li.onclick = () => {
       if (li.dataset.i === 'end') { activeStep = -1; show(nodes[to].level); return; }
       if (isPhone() && sheetState === 'full') setSheet('half'); // 지도가 보이도록
@@ -665,12 +677,83 @@
     run();
   };
 
+  // ---------------- 한 단계씩 안내 ----------------
+  // 경로를 한 장면씩 보여 줌: 위쪽 지도/평면도는 이번 단계만 진하게, 아래 패널은 큰 글씨 카드 + 이전/다음 버튼
+  // guideIdx = 지금 단계 번호 (마지막 한 장은 "도착" 화면)
+  let guideIdx = -1;
+  function guideHere() {
+    if (guideIdx < 0 || !current || guideIdx >= current.steps.length) return null;
+    const st = current.steps[guideIdx], n = nodes[st.nodes[0]];
+    return n.level === st.level ? n : null; // 층을 옮기는 단계(엘리베이터 등)는 표시 안 함
+  }
+  function startGuide(i) {
+    if (!current) return;
+    showView('guide');
+    if (isPhone()) sheetState = 'fit'; // 지도는 크게, 패널은 안내 카드만큼만
+    guideGo(i);
+  }
+  function guideGo(i) {
+    const { route, steps } = current, N = steps.length;
+    guideIdx = Math.max(0, Math.min(N, i));
+    const end = guideIdx === N;
+    const st = end ? null : steps[guideIdx];
+    activeStep = end ? -1 : guideIdx;
+    const done = end ? route.time : route.edges.slice(0, st.i0).reduce((s, e) => s + e.time, 0);
+    const E = nodes[route.path[route.path.length - 1]];
+    $('gvCount').textContent = end ? '도착' : `${guideIdx + 1} / ${N} 단계`;
+    $('gvLeft').textContent = end ? '' : `남은 시간 약 ${fmt(route.time - done)}`;
+    $('gvBar').style.width = (route.time ? (done / route.time) * 100 : 100) + '%';
+    $('gvIc').textContent = end ? '🏁' : st.icon;
+    $('gvT').textContent = end ? `도착: ${E.name}` : st.text;
+    $('gvM').textContent = end ? '수고했어요! 목적지에 도착했어요.' : [st.meta, st.hint].filter(Boolean).join(' · ');
+    $('gvNextTxt').textContent = end ? '' : guideIdx + 1 < N ? `다음: ${steps[guideIdx + 1].text}` : `다음: 도착 (${E.name})`;
+    $('gvPrev').disabled = guideIdx === 0;
+    $('gvNext').textContent = end ? '처음부터 다시' : guideIdx + 1 === N ? '도착 ▶' : '다음 ▶';
+    if (isPhone() && sheetState === 'fit') setSheet('fit'); // 글 길이가 바뀌면 패널 높이도 맞춤
+    // 위쪽 화면: 이번 단계가 있는 층(또는 지도)
+    const lv = end ? E.level : st.level;
+    show(lv);
+    if (lv === 'out') {
+      const pts = (end ? [E.id] : st.nodes).map((id) => nodes[id]).filter((n) => n.level === 'out').map((n) => [n.lat, n.lng]);
+      const pad = isPhone() ? { paddingTopLeft: [40, 60], paddingBottomRight: [40, sheetPx(sheetState) + 40] } : { padding: [60, 60] };
+      if (pts.length) map.fitBounds(pts, { ...pad, maxZoom: 18 });
+    }
+  }
+  function stopGuide() {
+    guideIdx = -1; activeStep = -1;
+    showView('route');
+    if (isPhone()) setSheet('half');
+    show(shownLevel);
+  }
+  $('gvPrev').onclick = () => guideGo(guideIdx - 1);
+  $('gvNext').onclick = () => guideGo(guideIdx === current.steps.length ? 0 : guideIdx + 1);
+  $('gvExit').onclick = stopGuide;
+  // 컴퓨터: ← → 키, 휴대폰: 카드를 옆으로 밀어서 넘기기
+  addEventListener('keydown', (ev) => {
+    if ($('guideView').hidden || (ev.target.closest && ev.target.closest('input, textarea'))) return;
+    if (ev.key === 'ArrowRight') $('gvNext').click();
+    else if (ev.key === 'ArrowLeft' && guideIdx > 0) $('gvPrev').click();
+    else if (ev.key === 'Escape') stopGuide();
+  });
+  (function swipe() {
+    let x0 = null, y0 = 0;
+    const c = $('gvCard');
+    c.addEventListener('touchstart', (ev) => { x0 = ev.touches[0].clientX; y0 = ev.touches[0].clientY; }, { passive: true });
+    c.addEventListener('touchend', (ev) => {
+      if (x0 == null) return;
+      const dx = ev.changedTouches[0].clientX - x0, dy = ev.changedTouches[0].clientY - y0; x0 = null;
+      if (Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+      if (dx < 0) $('gvNext').click(); else if (guideIdx > 0) $('gvPrev').click();
+    });
+  })();
+
   // ---------------- 휴대폰 아래 패널(시트) ----------------
   // 높이 단계: 숨김(손잡이만) / 낮게 / 중간 / 높게. 손잡이를 끌면 가장 가까운 단계로 맞춰짐
   const SHEET_RATIO = { low: 0.3, half: 0.55, full: 0.88 };
   const HIDDEN_PX = 46;
   let sheetState = 'half', lastOpen = 'half';
-  const sheetPx = (st) => (st === 'hidden' ? HIDDEN_PX : Math.round(innerHeight * SHEET_RATIO[st]));
+  // 'fit' = 한 단계씩 안내 카드가 딱 들어가는 높이
+  const sheetPx = (st) => (st === 'hidden' ? HIDDEN_PX : st === 'fit' ? Math.min(Math.round(innerHeight * 0.6), $('guideView').offsetHeight + HIDDEN_PX + 34) : Math.round(innerHeight * SHEET_RATIO[st]));
   function setSheet(st, px) {
     sheetState = st;
     if (st !== 'hidden') lastOpen = st;

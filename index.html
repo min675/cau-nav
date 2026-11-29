@@ -1,4 +1,4 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="ko">
 <head>
 <meta charset="utf-8">
@@ -64,6 +64,23 @@
   ol.steps .t { font-size: 14px; }
   ol.steps .m { font-size: 12px; color: var(--muted); }
   .err { color: #b42318; font-size: 14px; }
+  /* 한 단계씩 안내 */
+  .guideBtn { margin: 2px 0 12px; }
+  .gv-top { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+  .gv-top b { font-size: 14px; }
+  .gv-top span { color: var(--muted); }
+  .gv-top .btn { margin-left: auto; padding: 6px 10px; font-size: 13px; }
+  .gv-bar { height: 5px; background: var(--line); border-radius: 3px; margin: 8px 0 10px; overflow: hidden; }
+  .gv-bar i { display: block; height: 100%; background: var(--accent); transition: width .25s; }
+  .gv-card { display: flex; gap: 12px; align-items: center; background: var(--accent-soft); border-radius: 12px; padding: 12px; min-height: 64px; touch-action: pan-y; }
+  .gv-ic { font-size: 30px; line-height: 1; flex-shrink: 0; }
+  .gv-t { font-size: 17px; font-weight: 700; line-height: 1.3; }
+  .gv-m { font-size: 12.5px; color: var(--muted); margin-top: 3px; }
+  .gv-next { font-size: 12.5px; color: var(--muted); margin: 8px 2px 0; min-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .gv-nav { display: grid; grid-template-columns: 1fr 2fr; gap: 8px; margin-top: 10px; }
+  .gv-nav .btn { min-height: 46px; font-size: 15px; margin: 0; }
+  .gv-nav .btn:disabled { opacity: .4; cursor: default; }
+  .here-dot { width: 22px; height: 22px; border-radius: 50%; background: #f79009; border: 3px solid #fff; box-shadow: 0 0 0 6px rgba(247,144,9,.3), 0 1px 4px rgba(0,0,0,.3); }
   .tabs { display: flex; gap: 4px; padding: 8px; overflow-x: auto; background: var(--panel); border-bottom: 1px solid var(--line); flex-shrink: 0; }
   .tabs button { flex-shrink: 0; border: 1px solid var(--line); background: var(--panel); color: var(--text); padding: 6px 10px; border-radius: 999px; cursor: pointer; font-size: 13px; position: relative; }
   .tabs button.on { background: var(--text); color: var(--panel); border-color: var(--text); }
@@ -241,6 +258,15 @@
       <div class="chips" id="profileChips"></div>
       <div class="result" id="result" hidden></div>
     </div>
+
+    <!-- 화면 3: 한 단계씩 안내 (경로 안내 화면의 "한 단계씩 안내 시작"으로 들어옴) -->
+    <div id="guideView" hidden>
+      <div class="gv-top"><b id="gvCount"></b><span id="gvLeft"></span><button type="button" class="btn" id="gvExit">✕ 끝내기</button></div>
+      <div class="gv-bar"><i id="gvBar"></i></div>
+      <div class="gv-card" id="gvCard"><span class="gv-ic" id="gvIc"></span><div><div class="gv-t" id="gvT"></div><div class="gv-m" id="gvM"></div></div></div>
+      <div class="gv-next" id="gvNextTxt"></div>
+      <div class="gv-nav"><button type="button" class="btn" id="gvPrev">◀ 이전</button><button type="button" class="btn primary" id="gvNext">다음 ▶</button></div>
+    </div>
   </aside>
 
   <main>
@@ -273,8 +299,8 @@
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <script src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.0.22/leaflet-maplibre-gl.js"></script>
 <!-- ?v= 버전: 파일을 고치면 숫자를 바꿔서, 휴대폰 브라우저가 예전 파일을 쓰지 않게 함 -->
-<script src="data.js?v=20261129b"></script>
-<script src="app.js?v=20261129b"></script>
+<script src="data.js?v=20261129c"></script>
+<script src="app.js?v=20261129c"></script>
 <script>
   (function () {
     const s = document.getElementById('splash');
