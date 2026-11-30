@@ -623,9 +623,10 @@
       if (tt && tt.getElement()) tt.getElement().classList.toggle('dim', !on);
     });
   }
-  // 축소하면 건물 이름을 숨김 (이름표가 지도를 덮지 않게). 휴대폰은 화면이 좁아 조금 더 일찍 숨김
-  //  far: 그 밖의 건물 이름 숨김 / veryfar: 길찾기 건물 3개 이름까지 숨김
-  const NAME_ZOOM = { far: [18, 18.5], veryfar: [17.2, 17.7] }; // [컴퓨터, 휴대폰]
+  // 축소하면 건물 이름을 숨김 (이름표가 지도를 덮지 않게)
+  //  far: 그 밖의 건물 이름 숨김 / veryfar: 길찾기 건물 3개 이름까지 숨김 (많이 축소했을 때만)
+  //  처음엔 휴대폰 18.5 / 17.7이었으나 "너무 일찍 사라진다"는 의견으로 늦춤
+  const NAME_ZOOM = { far: [18, 18], veryfar: [16.6, 16.8] }; // [컴퓨터, 휴대폰]
   const syncNames = () => {
     const z = map.getZoom(), k = isPhone() ? 1 : 0;
     $('map').classList.toggle('far', z < NAME_ZOOM.far[k]);
