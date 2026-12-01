@@ -1173,6 +1173,18 @@
   edges.forEach((e) => { e.c0 = !!e.construction; e.n0 = e.note || ''; });
   let consOverride = {};
   try { consOverride = JSON.parse(localStorage.getItem(CKEY) || '{}') || {}; } catch (err) { consOverride = {}; }
+  // 저장한 내용에는 그때의 기본값(base: data.js 공사 여부, baseNote)을 같이 적어 둠.
+  // data.js의 공사 정보가 바뀌었으면(기본값이 다르면) 예전에 저장한 내용은 버림 → 지운 예시 공사가 휴대폰에 남는 문제 방지.
+  // base가 없는 예전 형식으로 저장된 내용도 버림
+  (function dropStale() {
+    let changed = false;
+    edges.forEach((e) => {
+      const o = consOverride[ekey(e)];
+      if (o && (o.base !== e.c0 || o.baseNote !== e.n0)) { delete consOverride[ekey(e)]; changed = true; }
+    });
+    Object.keys(consOverride).forEach((k) => { if (!edges.some((e) => ekey(e) === k)) { delete consOverride[k]; changed = true; } }); // 없어진 길
+    if (changed) try { localStorage.setItem(CKEY, JSON.stringify(consOverride)); } catch (err) { /* 저장 불가 환경 */ }
+  })();
   function applyCons() {
     edges.forEach((e) => {
       const o = consOverride[ekey(e)];
@@ -1183,7 +1195,7 @@
   function saveCons() { try { localStorage.setItem(CKEY, JSON.stringify(consOverride)); } catch (err) { /* 저장 불가 환경 */ } }
   function setCons(e, on, note = '') {
     if (on === e.c0 && (!on || note === e.n0)) delete consOverride[ekey(e)];
-    else consOverride[ekey(e)] = { on, note };
+    else consOverride[ekey(e)] = { on, note, base: e.c0, baseNote: e.n0 };
   }
   function refreshCons() {
     applyCons(); saveCons();
