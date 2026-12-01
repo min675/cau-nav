@@ -84,11 +84,13 @@ window.CAMPUS = (function () {
     es.forEach(([a, b]) => edge(`${lv}:${a}`, `${lv}:${b}`));
   }
   // 평면도 사진이 아직 없는 층: 엘리베이터·계단만 있는 단순한 그림
-  function plainFloor(lv, extraNodes = {}, extraEdges = []) {
+  // note: 그림 아래 안내 문구 (없으면 "평면도 사진이 아직 없어요"),
+  // simple: true면 사진이 필요 없는 층 → "평면도 사진 필요" 표시 대신 "간단한 안내 그림"
+  function plainFloor(lv, extraNodes = {}, extraEdges = [], opts = {}) {
     floor(lv, {
-      vb: [0, 0, 600, 300], mpu: 0.12, fs: 14, plain: true,
+      vb: [0, 0, 600, 300], mpu: 0.12, fs: 14, plain: !opts.simple, simple: !!opts.simple,
       shapes: [R(40, 60, 560, 240, '', 'outline'), R(280, 95, 320, 140, '', 'ev'), R(140, 95, 180, 140, '', 'st'),
-        { t: [300, 215], l: '평면도 사진이 아직 없어요' }],
+        { t: opts.noteAt || [300, 215], l: opts.note || '평면도 사진이 아직 없어요' }],
     }, Object.assign({ E: [300, 170, '엘리베이터', 'E'], S: [160, 170, '계단', 'S'] }, extraNodes), [['E', 'S'], ...extraEdges]);
   }
 
@@ -119,7 +121,20 @@ window.CAMPUS = (function () {
   }, [['D', 'P1'], ['P1', 'P2'], ['P2', 'P3'], ['P3', 'S'], ['S', 'E']]);
   plainFloor('203:3');
   // 2층 출입구는 엘리베이터 바로 앞 (사용자 확인, 평면도 사진 없음)
-  plainFloor('203:2', { D: [300, 240, '출입구 (엘리베이터 앞)', 'DP'] }, [['E', 'D']]);
+  // 203관 2층: 평면도 사진은 필요 없음 (사용자 결정). 사용자가 보내 준 현장 사진 기준:
+  // 건물 바깥쪽에 붙은 유리 엘리베이터가 유리 지붕 통로를 지나 바로 바깥으로 이어짐 → 그 구조만 간단히 그림
+  // 엘리베이터는 건물 긴 변(전산정보관 쪽)의 가운데에 있음 (사용자가 지도에 표시해 줌)
+  floor('203:2', {
+    vb: [0, 0, 600, 300], mpu: 0.12, fs: 14, simple: true,
+    shapes: [ // 글자 설명은 넣지 않음 (사용자 요청: 그림만으로 충분)
+      R(40, 40, 560, 165, '', 'outline'),             // 건물 (가로로 긴 모양)
+      R(90, 75, 130, 120, '', 'st'),                  // 계단
+      R(272, 165, 328, 212, '', 'ev'),                // 긴 변 가운데, 건물 바깥쪽에 붙은 유리 엘리베이터
+      R(280, 212, 320, 268, '', 'room'),              // 유리 지붕 통로
+    ],
+  }, {
+    E: [300, 190, '엘리베이터', 'E'], S: [110, 140, '계단', 'S'], D: [300, 266, '출입구 (엘리베이터 앞)', 'DP'],
+  }, [['E', 'S'], ['E', 'D']]);
 
   // =================== 303관 법학관 ===================
   floor('303:6', {
@@ -238,8 +253,6 @@ window.CAMPUS = (function () {
       for (let j = i + 1; j < b.levels.length; j++)
         edge(`${b.id}:${b.levels[i]}:E`, `${b.id}:${b.levels[j]}:E`, { type: 'elevator', time: Math.round(16 + 2.25 * (j - i)) });
   });
-  // 건물 안 공사 예시 (실제 아님)
-  edges.forEach((e) => { if (e.a === '303:3:S' && e.b === '303:2:S') { e.construction = true; e.note = '계단 보수 공사 (예시)'; } });
 
   // ---------------- 외부 (위치: OpenStreetMap 보행로) ----------------
   const out = (id, lat, lng, name, place) => node(id, { level: 'out', lat, lng, name, label: name, place: !!place });
@@ -260,6 +273,12 @@ window.CAMPUS = (function () {
   out('jk', 37.504373, 126.955698, '법학관 남쪽 길');
   out('jl', 37.504260, 126.955700, '100주년기념관 앞');
   out('o310f1', 37.504150, 126.955680, '100주년기념관 1층 출입구 앞');
+  // 중앙도서관 → 봅스트홀 앞 길 (OpenStreetMap service way 285364024)
+  // 신공학관 건축으로 공사중이라고 사용자가 알려 줌. 길찾기 경로와는 연결되지 않은 길 (지도에 공사 표시만)
+  out('lb1', 37.504401, 126.958215, '중앙도서관 남쪽 길');
+  out('lb2', 37.504410, 126.957846, '중앙도서관 서쪽 길');
+  out('lb3', 37.504360, 126.957620, '제2공학관·봅스트홀 가는 길');
+  out('bs2', 37.503952, 126.957617, '봅스트홀 앞 길');
 
   // 외부 점의 대략적인 높이 (층 단위, 경로 단면도용 추정값). 출입구 앞은 그 층 높이와 같게
   Object.entries({
@@ -275,9 +294,13 @@ window.CAMPUS = (function () {
   edge('jc', 'jd', o); edge('jd', 'o203f4', o); edge('o203f4', 'o303b1', o);
   // 경로 2: 계단 없이
   edge('pond', 'je', o); edge('je', 'jf', o); edge('jf', 'jg', o); edge('jg', 'o203f2', o);
-  // 공사중 예시 (실제 아님): 서라벌홀 남쪽 길
+  // 서라벌홀 남쪽 길 (예전에는 공사 예시였으나 실제 공사 구간으로 바꾸면서 해제)
+  // 법학관 B1층 쪽으로 올라가는 구간은 계단: "계단 불가는 서라벌홀 엘리베이터를 써야 한다"고 사용자가 확인 → 계단 불가 경로에서 빠짐
   edge('o203f2', 'jh', o); edge('jh', 'ji', o);
-  edge('ji', 'o303b1', Object.assign({ construction: true, note: '보행로 공사 (예시)' }, o));
+  edge('ji', 'o303b1', Object.assign({ type: 'stairs', note: '야외 계단' }, o));
+  // 실제 공사중 (사용자 확인): 신공학관 건축. 중앙도서관 → 봅스트홀 앞 길까지. 🚧 아이콘은 2곳에만 (noIcon: 아이콘 생략)
+  const cons = (extra) => Object.assign({ construction: true, note: '신공학관 건축' }, o, extra);
+  edge('lb1', 'lb2', cons({ noIcon: true })); edge('lb2', 'lb3', cons()); edge('lb3', 'bs2', cons());
   // 법학관 6층 → 100주년기념관 1층
   edge('o303f6', 'jk', o); edge('jk', 'jl', o); edge('jl', 'o310f1', o);
 

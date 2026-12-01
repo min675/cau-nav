@@ -26,8 +26,8 @@
     langAria: ['Switch to English', '한국어로 바꾸기'],
     // ---- 설정 화면 ----
     sub: ['건물 안 엘리베이터까지 포함해 길을 찾습니다', 'Finds routes through buildings, including elevators'],
-    demo: ['⚠️ 프로토타입이에요. 건물 위치는 OpenStreetMap 기준이고, 출입구 위치와 시간은 <b>추정값</b>이에요. 🚧 공사 구간은 예시예요.',
-      '⚠️ This is a prototype. Building locations come from OpenStreetMap; entrance locations and times are <b>estimates</b>. 🚧 Construction zones are examples.'],
+    demo: ['⚠️ 프로토타입이에요. 건물 위치는 OpenStreetMap 기준이고, 출입구 위치와 시간은 <b>추정값</b>이에요.',
+      '⚠️ This is a prototype. Building locations come from OpenStreetMap; entrance locations and times are <b>estimates</b>.'],
     from: ['출발', 'From'],
     to: ['도착', 'To'],
     fromPh: ['출발지 검색 (예: 청룡연못)', 'Search start (e.g. Cheongnyong Pond)'],
@@ -110,6 +110,7 @@
     fpFrom: [(f) => `${f}에서 도착`, (f) => `from ${f}`],
     fpNeedPhoto: ['평면도 사진 필요', 'Floor plan photo needed'],
     fpSimplified: ['안내도 사진을 단순화한 그림', 'Simplified from a directory photo'],
+    fpSimpleGuide: ['간단한 안내 그림', 'Simple guide drawing'],
     fpOriginal: ['원본 사진 보기', 'View original photo'],
     fpFit: ['🔍 화면에 맞추기', '🔍 Fit to screen'],
     fpZoom: ['🔍 크게 보기', '🔍 Enlarge'],
@@ -155,7 +156,8 @@
     '약학대학R&D센터': 'Pharmacy R&D Center', '창업보육관': 'Startup Incubator', '블루미르홀': 'Blue Mir Hall', '108관': 'Building 108',
     // 평면도·장소
     '평면도 사진이 아직 없어요': 'No floor plan photo yet', '엘리베이터': 'Elevator', '계단': 'Stairs', '출입구': 'Entrance',
-    '출입구 (엘리베이터 앞)': 'Entrance (by the elevator)', '복도': 'Hallway', '로비': 'Lobby', '강의실': 'Classroom',
+    '출입구 (엘리베이터 앞)': 'Entrance (by the elevator)', '엘리베이터에서 나오면 바로 앞이 출입구예요': 'The entrance is right in front of the elevator',
+    '엘리베이터가 바깥과 바로 이어져 있어요': 'The elevator opens straight to the outside', '유리 지붕 통로': 'Glass-roofed walkway', '복도': 'Hallway', '로비': 'Lobby', '강의실': 'Classroom',
     '교수실': 'Faculty\nOffice', '영어전용\n강의실': 'English\nonly\nclass', '교육학과\n컴퓨터\n실습실': 'Education\nComputer\nLab',
     '장애\n학생\n휴게실': 'Disabled\nStudent\nLounge', '교육\n학과\n사무실': 'Educ.\nDept.\nOffice', '수위실': 'Guard',
     '사범대\n학생회실': 'Education\nStudent\nCouncil', '수업행동\n분석실2': 'Teaching\nAnalysis 2', '수업행동\n분석실1': 'Teaching\nAnalysis 1',
@@ -182,6 +184,9 @@
     '서라벌홀 2층 출입구 앞 (전산정보관 쪽)': 'Outside Seorabeol Hall 2F entrance (IT Center side)', '서라벌홀 남쪽 길': 'Path south of Seorabeol Hall',
     '법학관 6층 출입구 앞': 'Outside Law Building 6F entrance', '법학관 남쪽 길': 'Path south of Law Building', '100주년기념관 앞': 'In front of 100th Anniversary Hall',
     '100주년기념관 1층 출입구 앞': 'Outside 100th Anniversary Hall 1F entrance',
+    '중앙도서관 남쪽 길': 'Road south of Central Library', '중앙도서관 서쪽 길': 'Road west of Central Library',
+    '제2공학관·봅스트홀 가는 길': 'Road to Engineering Bldg 2 & Bobst Hall', '봅스트홀 가는 길': 'Road to Bobst Hall',
+    '봅스트홀 앞 길': 'Road in front of Bobst Hall', '신공학관 건축': 'New Engineering Building construction',
     // 공사·점검 메모
     '야외 계단': 'Outdoor stairs', '보행로 공사 (예시)': 'Walkway construction (example)', '계단 보수 공사 (예시)': 'Stair repair (example)',
     '엘리베이터 점검중': 'Elevator under maintenance', '계단 공사': 'Stair construction', '보행로 공사': 'Walkway construction', '공사중': 'Construction',

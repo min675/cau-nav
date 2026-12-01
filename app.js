@@ -54,7 +54,7 @@
   edges.forEach((e) => { adj[e.a].push({ to: e.b, e }); adj[e.b].push({ to: e.a, e }); });
 
   // ---------------- 최적 경로 계산 (다익스트라) ----------------
-  function findRoute(from, to, costFn) {
+  function findRoute(from, to, costFn, ignoreCons) { // ignoreCons: 공사 구간도 쓸 수 있다고 치고 계산 (공사 때문에 돌아갔는지 확인용)
     const dist = {}, prev = {}, done = new Set();
     Object.keys(nodes).forEach((id) => (dist[id] = Infinity));
     dist[from] = 0;
@@ -64,7 +64,7 @@
       if (u === null || u === to) break;
       done.add(u);
       for (const { to: v, e } of adj[u]) {
-        if (e.construction) continue; // 공사중인 길은 항상 제외
+        if (e.construction && !ignoreCons) continue; // 공사중인 길은 항상 제외
         const c = costFn(e);
         if (c === Infinity) continue;
         if (dist[u] + c < dist[v]) { dist[v] = dist[u] + c; prev[v] = { from: u, e }; }
@@ -651,8 +651,8 @@
       if (e.steep) style = { color: '#b07a3b', weight: 4 };
       if (e.construction) style = { color: '#e8770e', weight: 6, dashArray: '8 6' };
       const line = L.polyline(ll, style).addTo(baseLayer);
-      if (e.note) line.bindTooltip(e.note);
-      if (e.construction) {
+      if (e.note) line.bindTooltip(tr(e.note));
+      if (e.construction && !e.noIcon) { // 공사 구간이 여러 조각이면 🚧는 몇 곳에만 (data.js noIcon)
         L.marker([(A.lat + B.lat) / 2, (A.lng + B.lng) / 2], {
           icon: L.divIcon({ html: '<div style="font-size:20px">🚧</div>', className: '', iconSize: [24, 24], iconAnchor: [12, 12] }),
         }).bindTooltip(t('consTip', tr(e.note || ''))).addTo(baseLayer);
@@ -731,7 +731,7 @@
     };
     let s = `<svg viewBox="${vx} ${vy} ${vw} ${vh}" xmlns="http://www.w3.org/2000/svg">`;
     f.shapes.forEach((sh) => {
-      if (sh.t) { s += textLines(sh.t[0], sh.t[1], tr(sh.l), fs, 'var(--warn)'); return; }
+      if (sh.t) { s += f.simple ? textLines(sh.t[0], sh.t[1], tr(sh.l), fs, 'var(--text)', 700) : textLines(sh.t[0], sh.t[1], tr(sh.l), fs, 'var(--warn)'); return; } // 간단한 안내 그림의 설명은 경고색이 아니라 보통 글자로
       const fill = KIND_FILL[sh.k] || KIND_FILL.room;
       const sw = (sh.k === 'outline' ? 4 : 1.6) * k;
       let cx, cy;
@@ -788,7 +788,7 @@
     }
     s += '</svg>';
     const head = `<div class="floorhead"><b>${t('groupBuilding', bName(bid), bid)} · ${floorLabel(L)}</b>` +
-      (f.plain ? `<span class="tag warn">${t('fpNeedPhoto')}</span>` : `<span class="tag">${t('fpSimplified')}</span>`) +
+      (f.plain ? `<span class="tag warn">${t('fpNeedPhoto')}</span>` : `<span class="tag">${t(f.simple ? 'fpSimpleGuide' : 'fpSimplified')}</span>`) +
       (f.photo && photoOk[f.photo] ? `<a href="${f.photo}" target="_blank">${t('fpOriginal')}</a>` : '') +
       `<button class="btn zoomBtn" type="button">${$('floor').classList.contains('big') ? t('fpFit') : t('fpZoom')}</button></div>`;
     if (f.photo) probePhoto(f.photo);
@@ -906,7 +906,9 @@
     const nEV = route.edges.filter((e) => e.type === 'elevator').length;
     const nStairs = route.edges.filter((e) => e.type === 'stairs').length;
     const tags = [nEV ? t('evCount', nEV) : null, nStairs ? t('stCount', nStairs) : t('noStairs')].filter(Boolean).join(' · ');
-    const skipped = [...new Set(edges.filter((e) => e.construction).map((e) => tr(e.note)))].join(', ');
+    // 공사 안내는 공사 때문에 실제로 돌아간 경우에만 (공사가 없었다면 지났을 공사 구간 이름)
+    const free = findRoute(from, to, PROFILES[profile].cost, true);
+    const skipped = free ? [...new Set(free.edges.filter((e) => e.construction).map((e) => tr(e.note)))].join(', ') : '';
     box.innerHTML = `
       <div class="summary"><b>${about(route.time)}</b> · ${PROFILES[profile].label}<br><span class="m" style="color:var(--muted);font-size:13px">${tags}</span></div>
       <button class="btn primary guideBtn" id="guideBtn" type="button">${t('guideStart')}</button>
