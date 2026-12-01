@@ -639,6 +639,7 @@
   const routeLayer = L.layerGroup().addTo(map);
   map.createPane('hit', map._rotatePane).style.zIndex = 650; // 편집 모드에서 길을 누르기 쉽게 하는 투명한 굵은 선
   const hitLayer = L.layerGroup().addTo(map);
+  map.createPane('doorPane', map._rotatePane).style.zIndex = 660; // 출입구 아이콘: 이름표(650)보다 위
   function drawBase() {
     baseLayer.clearLayers(); hitLayer.clearLayers();
     const editing = $('consMode').checked;
@@ -671,6 +672,7 @@
       const o = nodes[e.a].level === 'out' ? nodes[e.a] : nodes[e.b], d = o === nodes[e.a] ? nodes[e.b] : nodes[e.a];
       const col = BCOLOR[d.level.split(':')[0]] || '#5b6478';
       L.marker([o.lat, o.lng], {
+        pane: 'doorPane', // 건물 이름표보다 위에 (출입구가 건물 가장자리 가운데면 이름표에 가려짐)
         icon: L.divIcon({ className: '', iconSize: [22, 22], iconAnchor: [11, 11], html: `<div style="width:22px;height:22px;border-radius:50%;background:#fff;border:2px solid ${col};display:flex;align-items:center;justify-content:center;font-size:12px;box-shadow:0 1px 3px rgba(0,0,0,.3)">🚪</div>` }),
       }).bindTooltip(d.name).addTo(baseLayer);
     });
