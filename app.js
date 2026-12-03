@@ -639,7 +639,9 @@
   const routeLayer = L.layerGroup().addTo(map);
   map.createPane('hit', map._rotatePane).style.zIndex = 650; // 편집 모드에서 길을 누르기 쉽게 하는 투명한 굵은 선
   const hitLayer = L.layerGroup().addTo(map);
-  map.createPane('doorPane', map._rotatePane).style.zIndex = 660; // 출입구 아이콘: 이름표(650)보다 위
+  // 출입구 아이콘: 이름표(650)보다 위. 아이콘(L.marker)은 회전을 직접 계산해서 놓으므로
+  // 돌아가지 않는 판(norotatePane, 기본 마커·이름표가 있는 곳)에 둬야 함. 돌아가는 판에 두면 회전이 두 번 적용돼 자리를 벗어남
+  map.createPane('doorPane', map._norotatePane || undefined).style.zIndex = 660;
   function drawBase() {
     baseLayer.clearLayers(); hitLayer.clearLayers();
     const editing = $('consMode').checked;
